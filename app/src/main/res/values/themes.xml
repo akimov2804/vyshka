@@ -1,0 +1,9 @@
+<resources>
+    <color name="ground">#0E161D</color>
+    <color name="grass">#5C8C45</color>
+    <style name="Theme.Podhod" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:statusBarColor">@color/ground</item>
+        <item name="android:navigationBarColor">@color/ground</item>
+    </style>
+</resources>

@@ -1,0 +1,11 @@
+.gradle/
+.idea/
+.kotlin/
+build/
+local.properties
+keystore.properties
+*.jks
+*.apk
+# recorded voices are not published, see README
+app/src/main/assets/voice/
+app/src/main/assets/say/
