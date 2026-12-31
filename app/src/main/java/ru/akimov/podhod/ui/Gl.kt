@@ -125,7 +125,7 @@ class GlField(ctx: Context, private val art: String, private val geo: Geo) :
         val ok = IntArray(1)
         glGetShaderiv(i, GL_COMPILE_STATUS, ok, 0)
         if (ok[0] == 0) {
-            android.util.Log.e("Vyshka", glGetShaderInfoLog(i))
+            android.util.Log.e("Tower", glGetShaderInfoLog(i))
             broken = true
         }
         return i
@@ -266,7 +266,7 @@ class GlField(ctx: Context, private val art: String, private val geo: Geo) :
             glGenBuffers(1, i, 0)
             dyn = i[0]
         } catch (x: Exception) {
-            android.util.Log.e("Vyshka", "3D", x)
+            android.util.Log.e("Tower", "3D", x)
             broken = true
         }
     }
@@ -708,12 +708,12 @@ internal class SpacePen(val tm: TextMeasurer) : Pen {
 object Shots {
     fun save(ctx: Context, b: Bitmap): String =
         try {
-            val name = "Vyshka_${System.currentTimeMillis()}.png"
+            val name = "Tower_${System.currentTimeMillis()}.png"
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 val v = android.content.ContentValues()
                 v.put("_display_name", name)
                 v.put("mime_type", "image/png")
-                v.put("relative_path", "Pictures/Вышка")
+                v.put("relative_path", "Pictures/Tower")
                 val u =
                     ctx.contentResolver.insert(
                         android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,

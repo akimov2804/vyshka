@@ -136,7 +136,7 @@ object Awards {
                 "map",
                 "Вся страна",
                 "Получить допуск ко всем аэродромам",
-                { c, _ -> World.airports.all { c.unlocked(it) } },
+                { c, _ -> World.airports.all { it.needExp == 0 || it.id in c.exams } },
             ),
             Award(
                 "guest",
@@ -196,7 +196,7 @@ object Awards {
 object Deals {
     fun pay(a: Airline) = 0.3 + (a.code.hashCode() and 3) * 0.1
 
-    fun offers() = Fleet.airlines.filter { !it.cargo }
+    fun offers() = Fleet.airlines.filter { !it.cargo }.distinctBy { it.code }
 
     fun settle(c: Career, s: Sim): String {
         val out = ArrayList<String>()

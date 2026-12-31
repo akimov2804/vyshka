@@ -16,14 +16,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.roundToInt
 import ru.akimov.podhod.Audio
 import ru.akimov.podhod.Buzz
 import ru.akimov.podhod.Ear
@@ -48,15 +53,20 @@ fun ShiftScreen(
     ghost: Pair<Int, List<Int>>?,
     solo: Solo?,
     onWindow: (Boolean) -> Unit,
+    keep: ((Sim) -> Unit)? = null,
+    back: Boolean = false,
+    onRewind: ((Double) -> Unit)? = null,
+    later: () -> Unit = {},
     onEnd: () -> Unit,
     onQuit: () -> Unit,
 ) {
     var tick by remember { mutableIntStateOf(0) }
-    var paused by remember { mutableStateOf(false) }
+    var paused by remember { mutableStateOf(back) }
     var fast by remember { mutableStateOf(false) }
     var sel by remember { mutableStateOf<Int?>(null) }
     var showLog by remember { mutableStateOf(false) }
     var tape by remember { mutableStateOf(false) }
+    var up by remember { mutableStateOf(sim.k.sky && !sim.u.runway && sim.setup.start) }
     var hall by remember { mutableStateOf(false) }
     var quit by remember { mutableStateOf(false) }
     var leave by remember { mutableStateOf(false) }
@@ -67,7 +77,7 @@ fun ShiftScreen(
     var heardAt by remember { mutableLongStateOf(0L) }
     var hears by remember { mutableStateOf(false) }
     var brief by remember {
-        mutableStateOf(sim.has(Rule.BRIEF) && tutorial == null || task != null)
+        mutableStateOf(sim.has(Rule.BRIEF) && tutorial == null && !back || task != null)
     }
     var board by remember { mutableStateOf(false) }
     val scene =
@@ -91,7 +101,12 @@ fun ShiftScreen(
         }
     }
     val bg0 = remember { background }
-    LaunchedEffect(background) { if (background != bg0) paused = true }
+    LaunchedEffect(background) {
+        if (background != bg0) {
+            paused = true
+            if (!sim.over) keep?.invoke(sim)
+        }
+    }
     val noise = remember(sim) { ru.akimov.podhod.Noise(audio, sim) }
 
     LaunchedEffect(sim) {
@@ -100,6 +115,7 @@ fun ShiftScreen(
         var alerts = sim.newAlert + (solo?.app?.alert ?: 0)
         var talk: Dialog? = null
         var node: Node? = null
+        var kept = 0
         var lesson = -1
         var heardApp = -1.0
         var line: Line? = sim.log.lastOrNull()
@@ -116,14 +132,18 @@ fun ShiftScreen(
                     sim.dialog != null ||
                     tutorial?.step?.pause == true
             if (!hold) {
-                acc += dt * (if (fast) 2 else 1)
+                acc += dt * (if (sim.u.slow) 0.16 else if (fast) 2.0 else 1.0)
                 while (acc >= 0.02 && !sim.over && sim.dialog == null) {
-                    sim.step(0.02)
+                    sim.step(Replay.TICK)
                     solo?.app?.step(0.02)
                     acc -= 0.02
                 }
             }
             tick++
+            if (keep != null && !sim.over && sim.ink.steps - kept > 100) {
+                kept = sim.ink.steps
+                keep(sim)
+            }
             if (sel != null && sim.plane(sel) == null) sel = null
             if (tutorial != null && !tutorial.finished) tutorial.update(sel)
             if (sim.newAlert + (solo?.app?.alert ?: 0) != alerts) {
@@ -137,7 +157,17 @@ fun ShiftScreen(
                 (if (at < 0 && line != null) sim.log.size - 1 else at + 1).coerceAtLeast(0) until
                     sim.log.size) {
                 val l = sim.log[k]
-                audio.line(l.who, l.from, l.text, "МЭЙДЭЙ" in l.text)
+                audio.line(
+                    l.who,
+                    l.from,
+                    l.text,
+                    "МЭЙДЭЙ" in l.text,
+                    l.who == Who.PILOT &&
+                        sim.readbacks.any { b ->
+                            b.wrong && !b.closed && b.heard.substringBeforeLast(",") in l.text
+                        },
+                    l.who == Who.PILOT && sim.readbacks.any { b -> !b.wrong && b.heard in l.text },
+                )
             }
             line = sim.log.lastOrNull()
             solo?.app?.let { g ->
@@ -195,7 +225,7 @@ fun ShiftScreen(
     }
 
     fun go(a: Plane) {
-        if (sim.act(a)) Buzz.tap() else Buzz.no()
+        if (sim.ink.cmd("act", a.id)) Buzz.tap() else Buzz.no()
     }
     val t = tick
     Box(Modifier.fillMaxSize().background(C.ground).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -213,6 +243,58 @@ fun ShiftScreen(
                     { fast = !fast },
                     { quit = true },
                 )
+                // Риск: полоска растёт от ошибок и медленно спадает.
+                if (sim.u.risky) {
+                    t.let {}
+                    val q = (sim.u.risk / 100).toFloat()
+                    Box(
+                        Modifier.fillMaxWidth().height(5.dp).background(C.raised).semantics {
+                            contentDescription = "Риск ${sim.u.risk.toInt()} из 100"
+                        }
+                    ) {
+                        Box(
+                            Modifier.fillMaxHeight()
+                                .fillMaxWidth(q.coerceIn(0.01f, 1f))
+                                .background(
+                                    if (q > 0.66f) C.loss else if (q > 0.33f) C.warn else C.good
+                                )
+                        )
+                    }
+                }
+                // Небо и поле: две карты одной смены, число — сколько бортов там ждут ответа.
+                if (sim.k.sky) {
+                    t.let {}
+                    val a =
+                        sim.planes.count { it.ask == Ask.AIRWAY && sim.u.mine(it) } +
+                            sim.k.outs.count { it.asks }
+                    val b =
+                        sim.planes.count {
+                            it.ask != Ask.NONE && it.ask != Ask.AIRWAY && sim.u.mine(it)
+                        }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Btn(
+                            "Поле" + if (b > 0) ", ждут $b" else "",
+                            Modifier.weight(1f),
+                            h = 38.dp,
+                            size = 15.sp,
+                            color = if (!up) C.pick else if (b > 0) C.warn else null,
+                        ) {
+                            up = false
+                        }
+                        Btn(
+                            "Небо" + if (a > 0) ", ждут $a" else "",
+                            Modifier.weight(1f),
+                            h = 38.dp,
+                            size = 15.sp,
+                            color = if (up) C.pick else if (a > 0) C.warn else null,
+                        ) {
+                            up = true
+                        }
+                    }
+                }
                 if (solo != null) {
                     t.let {}
                     val (a, b) = solo.calls()
@@ -231,7 +313,7 @@ fun ShiftScreen(
                             sel = null
                         }
                         Btn(
-                            "Вышка" + if (b > 0) ", ждут $b" else "",
+                            "Старт" + if (b > 0) ", ждут $b" else "",
                             Modifier.weight(1f),
                             h = 42.dp,
                             size = 15.sp,
@@ -248,14 +330,14 @@ fun ShiftScreen(
         val acts: @Composable () -> Unit = {
             Column {
                 t.let {}
-                if (sim.windTurned && !sim.windDone)
+                if (sim.windTurned && !sim.windDone && !sim.setup.tower)
                     Btn(
                         "Ветер сменился. Перейти на полосу ${sim.newRunway}",
                         Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 6.dp),
                         color = C.warn,
                         icon = Ic.cross,
                     ) {
-                        sim.turnField()
+                        sim.ink.cmd("turn")
                         sel = null
                     }
                 // Своя строка, чтобы кнопки не закрывали поле.
@@ -271,7 +353,7 @@ fun ShiftScreen(
                         icon = Ic.lamp,
                         color = if (sim.y.bars) C.loss else null,
                     ) {
-                        sim.y.flip()
+                        sim.ink.cmd("flip")
                         Buzz.tap()
                     }
                 // Со стажёром строка есть всегда, чтобы карта не прыгала под пальцем.
@@ -285,7 +367,7 @@ fun ShiftScreen(
                     ) {
                         T("Аня слушает эфир", 14.sp, C.dim)
                     }
-                for (q in sim.x.acts().take(2)) Btn(
+                for ((qi, q) in sim.x.acts().take(2).withIndex()) Btn(
                     q.text,
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 6.dp),
                     color = if (q.hot) C.warn else C.main,
@@ -293,7 +375,13 @@ fun ShiftScreen(
                     size = 15.sp,
                 ) {
                     Buzz.tap()
-                    q.go()
+                    val now = sim.x.acts()
+                    val n =
+                        now.indexOfFirst {
+                            it.text.substringBefore(',') == q.text.substringBefore(',') &&
+                                it.hot == q.hot
+                        }
+                    sim.ink.cmd("btn", if (now.getOrNull(qi)?.text == q.text || n < 0) qi else n)
                 }
             }
         }
@@ -306,6 +394,26 @@ fun ShiftScreen(
         val left = career.hand == 2
         val map: @Composable (Modifier) -> Unit = { mod ->
             if (hall) HallView(sim, scene, t, mod) { hall = false }
+            else if (up)
+                SkyView(
+                    sim,
+                    scene,
+                    t,
+                    sel,
+                    mod,
+                    { id ->
+                        val p = sim.plane(id)
+                        if (p != null && !sim.u.mine(p)) {
+                            Buzz.no()
+                            sim.say(Who.INFO, "", sim.u.where(p))
+                        } else {
+                            sel = id
+                            Buzz.tap()
+                        }
+                    },
+                ) { id ->
+                    if (sim.ink.cmd("out", id)) Buzz.tap()
+                }
             else
                 BoxWithConstraints(mod) {
                     val low = maxHeight < 380.dp
@@ -319,35 +427,52 @@ fun ShiftScreen(
                         { a ->
                             // Просьбу выполняем сразу, а стоянку сначала предлагаем выбрать.
                             if (a == null) sel = null
-                            else if (a.ask == Ask.NONE || a.ask == Ask.STAND)
+                            else if (!sim.u.mine(a)) {
+                                sel = null
+                                Buzz.no()
+                                sim.say(Who.INFO, "", sim.u.where(a))
+                            } else if (
+                                a.ask == Ask.NONE || a.ask == Ask.STAND || a.ask == Ask.AIRWAY
+                            )
                                 sel = if (sel == a.id) null else a.id
                             else {
                                 // Полоса занята, но есть другие команды: показываем их.
+                                // С предварительного два пути, исполнительный или взлёт с ходу;
+                                // занятая полоса тоже требует выбора.
                                 val ok =
                                     if (
                                         a.ask == Ask.TAKEOFF &&
                                             sim.has(Rule.LINEUP) &&
                                             a.st == St.TAXI_OUT &&
-                                            sim.busy(sim.field.dep, a)
+                                            (sim.u.full || sim.busy(sim.field.dep, a)) ||
+                                            a.ask == Ask.LAND && sim.u.shut(a) != null
                                     )
                                         false
-                                    else sim.act(a).also { if (it) Buzz.tap() else Buzz.no() }
+                                    else
+                                        sim.ink.cmd("act", a.id).also {
+                                            if (it) Buzz.tap() else Buzz.no()
+                                        }
                                 sel = if (ok) null else a.id
                             }
                         },
                         { a, s ->
-                            sim.setStand(a, s)
+                            sim.ink.cmd("stand", a.id, s.id)
                             Buzz.tap()
                             sel = null
                         },
                         { id ->
                             Buzz.tap()
                             val c = sim.cars.firstOrNull { it.id == id }
-                            if (c != null) sim.allow(c) else sim.x.tap(id)
+                            if (c != null) sim.ink.cmd("car", id) else sim.ink.cmd("tap", id)
                         },
                         { a, pts ->
-                            val w = sim.z.trace(a, pts)
-                            if (w == null) {
+                            if (
+                                !sim.ink.cmd(
+                                    "trace",
+                                    a.id,
+                                    pts.joinToString(";") { "${it.x},${it.y}" },
+                                )
+                            ) {
                                 Buzz.no()
                                 sim.say(
                                     Who.INFO,
@@ -356,16 +481,21 @@ fun ShiftScreen(
                                 )
                             } else {
                                 Buzz.tap()
-                                sim.take(a, w)
                                 sel = null
                             }
                         },
                         { a, e ->
                             Buzz.tap()
-                            sim.z.pick(a, e)
+                            sim.ink.cmd(
+                                "exit",
+                                a.id,
+                                "${sim.z.exits(a).indexOfFirst { it.first === e }}",
+                            )
                             sel = null
                         },
                     )
+                    if (!sim.setup.calm && !sim.airport.retro || sim.windAt < 1e9)
+                        WindRose(sim, t, Modifier.align(Alignment.TopStart).padding(8.dp))
                     val fr = sim.z.fresh
                     if (
                         fr != null &&
@@ -375,7 +505,7 @@ fun ShiftScreen(
                     )
                         Row(
                             Modifier.align(Alignment.TopCenter)
-                                .padding(8.dp)
+                                .padding(start = 8.dp, end = 8.dp, top = 62.dp)
                                 .fillMaxWidth()
                                 .background(Color(0xF00E161D), R14)
                                 .clickable { whyAt = sim.z.freshAt }
@@ -508,10 +638,16 @@ fun ShiftScreen(
                                         if (said != null)
                                             (if (sim.over) ""
                                             else
-                                                Voice.run(sim, said).let {
-                                                    if (it.startsWith("Не понял")) "$it: «$said»"
-                                                    else it
-                                                })
+                                                sim.ink
+                                                    .run {
+                                                        cmd("voice", 0, said)
+                                                        heard
+                                                    }
+                                                    .let {
+                                                        if (it.startsWith("Не понял"))
+                                                            "$it: «$said»"
+                                                        else it
+                                                    })
                                         else err ?: ""
                                     heardAt = System.currentTimeMillis()
                                 }
@@ -544,7 +680,8 @@ fun ShiftScreen(
                 a.st == St.TAXI_OUT && a.ask != Ask.TAKEOFF ||
                 a.st == St.ROLLOUT
         val panel: @Composable (Boolean?) -> Unit = { side ->
-            val a = sim.plane(sel)?.takeIf { side == null || ground(it) == side }
+            val a =
+                sim.plane(sel)?.takeIf { (side == null || ground(it) == side) && sim.u.mine(it) }
             Box(Modifier.fillMaxWidth().height((122 * C.scale).dp).background(C.scope)) {
                 if (a != null)
                     Controls(
@@ -571,8 +708,8 @@ fun ShiftScreen(
                         scene,
                         t,
                         { board = true },
-                        { side == null || ground(it) == side },
-                        side != true,
+                        { (side == null || ground(it) == side) && sim.u.mine(it) },
+                        side != true && sim.u.runway,
                     ) { id ->
                         val p = sim.plane(id)
                         if (
@@ -712,7 +849,7 @@ fun ShiftScreen(
         if (showLog) LogSheet(sim) { showLog = false }
         if (tape)
             Box(Modifier.fillMaxSize().background(C.ground).clickable(false) {}) {
-                TapeScreen(sim, light, season, paint) { tape = false }
+                TapeScreen(sim, light, season, paint, onRewind) { tape = false }
             }
         if (quit)
             Shade {
@@ -727,6 +864,8 @@ fun ShiftScreen(
                             )
                             T(
                                 if (tutorial != null) "К нему можно вернуться из раздела «Ещё»."
+                                else if (keep != null)
+                                    "Можно отложить её и доиграть позже. Если сдать, результат не сохранится."
                                 else "Результат этой смены не сохранится.",
                                 16.sp,
                                 C.dim,
@@ -740,6 +879,13 @@ fun ShiftScreen(
                             ) {
                                 quit = false
                                 leave = false
+                            }
+                            if (keep != null) {
+                                Spacer(Modifier.height(8.dp))
+                                Btn("Отложить и выйти", Modifier.fillMaxWidth(), h = 54.dp) {
+                                    keep(sim)
+                                    later()
+                                }
                             }
                             Spacer(Modifier.height(8.dp))
                             Btn("Выйти", Modifier.fillMaxWidth(), h = 54.dp, click = onQuit)
@@ -775,6 +921,30 @@ fun ShiftScreen(
                                 bold = true,
                                 mod = Modifier.padding(bottom = 8.dp),
                             )
+                            if (tutorial == null) {
+                                val f = sim.u.forecast()
+                                if (f.isNotEmpty())
+                                    T(
+                                        "Прогноз: " +
+                                            f.joinToString("; ") {
+                                                "через ${it.first} с ${it.second}"
+                                            } +
+                                            ".",
+                                        15.sp,
+                                        C.dep,
+                                        mod = Modifier.padding(bottom = 6.dp),
+                                    )
+                                if (sim.u.risky)
+                                    T(
+                                        "Риск ${sim.u.risk.toInt()} из 100. На сотне смену прерывают." +
+                                            if (sim.u.due > 0)
+                                                " На стоянке вовремя: ${sim.u.inTime} из ${sim.u.due}."
+                                            else "",
+                                        15.sp,
+                                        C.dim,
+                                        mod = Modifier.padding(bottom = 6.dp),
+                                    )
+                            }
                             if (tutorial == null)
                                 Line(
                                     Ic.bulb,
@@ -792,7 +962,8 @@ fun ShiftScreen(
                                     !duo &&
                                     !sim.setup.tower &&
                                     !sim.setup.calm &&
-                                    !sim.setup.quiet
+                                    !sim.setup.quiet &&
+                                    !sim.setup.start
                             )
                                 Line(
                                     Ic.helper,
@@ -800,7 +971,7 @@ fun ShiftScreen(
                                     "Сам назначает стоянки и ведёт руление",
                                     { Switch(sim.mate != null) },
                                 ) {
-                                    sim.share()
+                                    sim.ink.cmd("share")
                                 }
                             Line(Ic.help, "Обозначения", "Что значат цвета и значки") {
                                 signs = true
@@ -808,7 +979,8 @@ fun ShiftScreen(
                             Line(
                                 Ic.log,
                                 "Журнал смены",
-                                "Отмотать к любой минуте: карта и эфир вместе",
+                                if (onRewind != null) "Отмотать к любой минуте и переиграть с неё"
+                                else "Отмотать к любой минуте: карта и эфир вместе",
                             ) {
                                 quit = false
                                 tape = true
@@ -923,6 +1095,8 @@ private fun TopBar(
                 T("Эфир занят, команд в очереди: ${sim.queued}", 13.sp, C.warn, lines = 1)
             else if (sim.y.state() != null) T(sim.y.state()!!, 13.sp, C.warn, lines = 1)
             else if (sim.x.state() != null) T(sim.x.state()!!, 13.sp, C.warn, lines = 1)
+            else if (sim.u.outlook() != null && (sim.time / 5).toInt() % 2 == 0)
+                T(sim.u.outlook()!!, 13.sp, C.dep, lines = 1)
             else {
                 val gh = ghost?.let { sim.z.lead(it.second) }
                 T(
@@ -1001,6 +1175,67 @@ private fun TipLine(sim: Sim, tick: Int, pick: (Int) -> Unit) {
     }
 }
 
+/** Полоса стоит прямо, стрелка летит по ветру: вниз — встречный, вверх — попутный. */
+@Composable
+private fun WindRose(sim: Sim, tick: Int, mod: Modifier) {
+    tick.let {}
+    val v = sim.v
+    val h = v.head(sim.rwLand)
+    val c = v.cross(sim.rwLand)
+    val tone = if (h < -5 || c > 13) C.loss else if (h < -2.5 || c > 9) C.warn else C.good
+    Row(
+        mod.background(Color(0xD90E161D), R14)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .semantics { contentDescription = "Ветер ${v.speed.roundToInt()} метров в секунду" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(34.dp)) {
+            val w = size.width
+            val o = Offset(w / 2, w / 2)
+            drawRoundRect(
+                C.line,
+                Offset(w * 0.4f, 0f),
+                androidx.compose.ui.geometry.Size(w * 0.2f, w),
+                androidx.compose.ui.geometry.CornerRadius(3f),
+            )
+            rotate(v.angle + 180f, o) {
+                val k = 3.dp.toPx()
+                drawLine(
+                    tone,
+                    Offset(w / 2, w * 0.92f),
+                    Offset(w / 2, w * 0.1f),
+                    k,
+                    StrokeCap.Round,
+                )
+                drawLine(
+                    tone,
+                    Offset(w / 2, w * 0.1f),
+                    Offset(w * 0.32f, w * 0.34f),
+                    k,
+                    StrokeCap.Round,
+                )
+                drawLine(
+                    tone,
+                    Offset(w / 2, w * 0.1f),
+                    Offset(w * 0.68f, w * 0.34f),
+                    k,
+                    StrokeCap.Round,
+                )
+            }
+        }
+        Column(Modifier.padding(start = 8.dp)) {
+            T("${v.speed.roundToInt()} м/с, полоса ${sim.rwLand.id}", 13.sp, bold = true, lines = 1)
+            T(
+                if (c > abs(h)) "боковой ${c.roundToInt()}"
+                else if (h >= 0) "встречный ${h.roundToInt()}" else "попутный ${(-h).roundToInt()}",
+                13.sp,
+                tone,
+                lines = 1,
+            )
+        }
+    }
+}
+
 /** Когда ждать прилёт: столбик на каждую шестнадцатую часть смены. */
 @Composable
 private fun Wave(sim: Sim) =
@@ -1061,7 +1296,9 @@ private fun Readbacks(sim: Sim, tick: Int, open: () -> Unit) {
                             lines = 1,
                         )
                     }
-                    Btn("Неверно", Modifier.width(92.dp), h = 36.dp, size = 14.sp) { sim.reject(b) }
+                    Btn("Неверно", Modifier.width(92.dp), h = 36.dp, size = 14.sp) {
+                        sim.ink.cmd("wrong", b.plane.id)
+                    }
                 }
             }
     }
@@ -1115,7 +1352,7 @@ private fun StripBoard(sim: Sim, scene: Scene, tick: Int, mod: Modifier, close: 
                         Modifier.size(48.dp, 50.dp).clickable(
                             onClickLabel = if (d < 0) "Выше" else "Ниже"
                         ) {
-                            sim.movePlan(a.id, d)
+                            sim.ink.cmd("plan", a.id, "$d")
                         },
                         Alignment.Center,
                     ) {
@@ -1195,45 +1432,57 @@ private fun LogSheet(sim: Sim, close: () -> Unit) {
 }
 
 private fun stateOf(sim: Sim, a: Plane) =
-    when (a.st) {
-        St.HOLD ->
-            if (sim.v.burning(a)) "вырабатывает топливо, ещё ${ceil(a.burn - sim.time).toInt()} с"
-            else "кружит в зоне ожидания, ${(sim.time - a.landAt).toInt()} с"
-        St.FINAL ->
-            (if (a.mute) "без связи"
-            else if (sim.x.blind) "на прямой"
-            else "на прямой, ${ceil(a.eta / a.rate).toInt()} с до полосы") +
-                (if (a.rate > 1.1) ", быстро" else if (a.rate < 0.75) ", медленно" else "") +
-                (a.stand?.let { ", стоянка ${it.id}" } ?: "")
-        St.AWAY -> if (a.circuit >= 0) "на учебном круге" else "заходит снова"
-        St.ROLLOUT -> "на пробеге"
-        St.TAXI_IN ->
-            if (a.broke) "сломался, стоит"
-            else if (a.ask == Ask.STAND) "ждёт стоянку"
-            else if (a.ask == Ask.CROSS) "ждёт у полосы" else "рулит на ${a.stand?.id ?: "перрон"}"
-        St.STAND ->
-            if (a.link != null) "ждёт пассажиров с ${sim.plane(a.link)?.code ?: "рейса"}"
-            else if (a.fuelWait) "ждёт заправщик"
-            else if (sim.time < a.iceUntil) "облив от льда"
-            else if (sim.time < a.doneAt)
-                "${ru.akimov.podhod.view.Crowd.step(sim, a)}, ещё ${ceil(a.doneAt - sim.time).toInt()} с"
-            else "готов к вылету"
-        St.PUSH -> "выталкивание"
-        St.TAXI_OUT ->
-            if (a.broke) "сломался, стоит"
-            else if (a.hang) "едет в ангар"
-            else if (a.ask == Ask.START) "ждёт запуска двигателей"
-            else if (a.ask == Ask.TAXI) "просит руление"
-            else if (a.give != null) "пропускает другого"
-            else if (a.limit >= 0) "рулит до ${a.limitAt}"
-            else if (a.after != null) "займёт полосу после севшего"
-            else if (a.ask == Ask.STUCK) "не может разъехаться"
-            else if (a.ask == Ask.TAKEOFF) "у полосы, готов"
-            else if (a.ask == Ask.CROSS) "ждёт у полосы" else "рулит к полосе"
-        St.LINEUP -> if (a.ask == Ask.TAKEOFF) "на полосе, ждёт взлёта" else "занимает полосу"
-        St.TAKEOFF -> if (a.ask == Ask.BYE) "улетает, передайте Подходу" else "взлетает"
-        St.DONE -> ""
-    }
+    if (a.app && a.st == St.FINAL)
+        (if (a.leg < 0) "у точки ${sim.k.doors[a.door].name}, ждёт маршрут"
+        else "${Zone.LEGS[a.leg]} заход, посадка через ${ceil(a.eta).toInt()} с")
+    else
+        when (a.st) {
+            St.HOLD ->
+                if (sim.v.burning(a))
+                    "вырабатывает топливо, ещё ${ceil(a.burn - sim.time).toInt()} с"
+                else "кружит в зоне ожидания, ${(sim.time - a.landAt).toInt()} с"
+            St.FINAL ->
+                (if (a.mute) "без связи"
+                else if (sim.x.blind) "на прямой"
+                else "на прямой, ${ceil(a.eta / a.rate).toInt()} с до полосы") +
+                    (if (a.rate > 1.1) ", быстро" else if (a.rate < 0.75) ", медленно" else "") +
+                    (a.stand?.let { ", стоянка ${it.id}" } ?: "")
+            St.AWAY -> if (a.circuit >= 0) "на учебном круге" else "заходит снова"
+            St.ROLLOUT -> "на пробеге"
+            St.TAXI_IN ->
+                if (a.broke) "сломался, стоит"
+                else if (a.ask == Ask.STAND) "ждёт стоянку"
+                else if (a.ask == Ask.CROSS) "ждёт у полосы"
+                else if (a.ask == Ask.PASS) "сошёл с полосы, передайте Рулению"
+                else "рулит на ${a.stand?.id ?: "перрон"}"
+            St.STAND ->
+                if (a.link != null) "ждёт пассажиров с ${sim.plane(a.link)?.code ?: "рейса"}"
+                else if (a.fuelWait) "ждёт заправщик"
+                else if (sim.time < a.iceUntil) "облив от льда"
+                else if (sim.time < a.doneAt)
+                    "${ru.akimov.podhod.view.Crowd.step(sim, a)}, ещё ${ceil(a.doneAt - sim.time).toInt()} с"
+                else "готов к вылету"
+            St.PUSH -> "выталкивание"
+            St.TAXI_OUT ->
+                if (a.broke) "сломался, стоит"
+                else if (a.hang) "едет в ангар"
+                else if (a.ask == Ask.START) "ждёт запуска двигателей"
+                else if (a.ask == Ask.TAXI) "просит руление"
+                else if (a.ask == Ask.PASS) "на предварительном, передайте"
+                else if (a.give != null) "пропускает другого"
+                else if (a.limit >= 0) "рулит до ${a.limitAt}"
+                else if (a.after != null) "займёт полосу после севшего"
+                else if (a.ask == Ask.STUCK) "не может разъехаться"
+                else if (a.ask == Ask.TAKEOFF) "у полосы, готов"
+                else if (a.ask == Ask.CROSS) "ждёт у полосы"
+                else if (a.ask == Ask.PASS) "сошёл с полосы, передайте Рулению"
+                else "рулит к полосе"
+            St.LINEUP -> if (a.ask == Ask.TAKEOFF) "на полосе, ждёт взлёта" else "занимает полосу"
+            St.TAKEOFF ->
+                if (a.halt) "прекращает взлёт"
+                else if (a.ask == Ask.BYE) "улетает, передайте Подходу" else "взлетает"
+            St.DONE -> ""
+        }
 
 private fun sign(a: Ask, dep: Boolean) =
     when (a) {
@@ -1249,7 +1498,9 @@ private fun sign(a: Ask, dep: Boolean) =
         Ask.ICE -> Ic.ice
         Ask.START -> Ic.engine
         Ask.TAXI -> Ic.right
-        Ask.BYE -> Ic.radio
+        Ask.BYE,
+        Ask.PASS -> Ic.radio
+        Ask.CLEAR -> Ic.log
         else -> if (dep) Ic.take else Ic.land
     }
 
@@ -1309,8 +1560,10 @@ private fun Queue(
         sim.planes
             .filter { mine(it) && (it.ask != Ask.NONE || it.st == St.FINAL || it.st == St.HOLD) }
             .sortedBy {
-                if (it.st == St.FINAL)
-                    (if (!it.cleared && it.eta < 14) it.eta - 1000 else it.eta - 14)
+                if (it.app) (if (it.ask == Ask.AIRWAY) -700.0 + it.eta else 200.0 + it.eta)
+                else if (it.st == St.FINAL)
+                    (if (!it.cleared && it.eta < 14) it.eta - 1000
+                    else if (!it.cleared && sim.w.rank(it) > 1) it.eta - 500 else it.eta - 14)
                 else if (it.st == St.HOLD) 0.0 else -(sim.time - it.askAt)
             }
     Row(Modifier.fillMaxSize()) {
@@ -1331,20 +1584,27 @@ private fun Queue(
             }
         val hel = if (field) sim.x.helis.filter { it.asks } else emptyList()
         val hop = if (field) sim.z.hops.filter { it.asks } else emptyList()
-        if (q.isEmpty() && cars.isEmpty() && hel.isEmpty() && hop.isEmpty())
+        val outs = sim.k.outs.filter { it.asks }
+        if (q.isEmpty() && cars.isEmpty() && hel.isEmpty() && hop.isEmpty() && outs.isEmpty())
             Box(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
                 T("Все при деле. Ждём следующих", 16.sp, C.dim)
             }
-        else
+        else {
+            // Лента помнит место по карточке, поэтому новое срочное встаёт левее экрана:
+            // возвращаемся к началу.
+            val roll = androidx.compose.foundation.lazy.rememberLazyListState()
+            val head = q.firstOrNull()?.id
+            LaunchedEffect(head) { roll.scrollToItem(0) }
             LazyRow(
                 Modifier.weight(1f).fillMaxHeight(),
+                state = roll,
                 contentPadding = PaddingValues(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 fun late(t: Double) = ((sim.time - t) / 30).toFloat()
                 items(cars, key = { it.id }) { c ->
                     Ticket(Ic.car, "Пустить", c.kind, "на полосу", C.warn, late(c.askAt), false) {
-                        sim.allow(c)
+                        sim.ink.cmd("car", c.id)
                     }
                 }
                 items(hop, key = { it.id }) { h ->
@@ -1357,7 +1617,7 @@ private fun Queue(
                         late(h.askAt),
                         false,
                     ) {
-                        sim.x.tap(h.id)
+                        sim.ink.cmd("tap", h.id)
                     }
                 }
                 items(hel, key = { it.id }) { h ->
@@ -1370,44 +1630,75 @@ private fun Queue(
                         late(h.askAt),
                         false,
                     ) {
-                        sim.x.tap(h.id)
+                        sim.ink.cmd("tap", h.id)
                     }
                 }
-                items(q, key = { it.id }) { a ->
-                    val dep =
-                        a.st == St.STAND ||
-                            a.st == St.TAXI_OUT ||
-                            a.st == St.TAKEOFF ||
-                            a.st == St.LINEUP
-                    val eta = ceil(a.eta / a.rate).toInt()
-                    val wait = (sim.time - a.askAt).toInt()
-                    val hot =
-                        a.st == St.FINAL && !a.cleared && a.eta < 8 ||
-                            a.st != St.FINAL && a.ask != Ask.NONE && wait > 24 ||
-                            a.fuel > 0
-                    Ticket(
-                        if (a.trouble != null) Ic.warn else sign(a.ask, dep),
-                        if (a.st == St.HOLD) "Кружит"
-                        else if (a.st == St.FINAL) (if (a.cleared) "Садится" else "Посадка")
-                        else a.ask.ru,
-                        "${a.code}, ${a.type.code}",
-                        if (a.fuel > 0) "топливо ${max(0, ceil(a.fuel - sim.time).toInt())} с"
-                        else if (a.deadline > 0) "срочно, ${ceil(a.deadline - sim.time).toInt()} с"
-                        else if (a.link != null) "ждёт пересадку"
-                        else if (a.slotTo > 0) scene.slot(a)
-                        else if (a.st == St.HOLD) "${(sim.time - a.landAt).toInt()} с"
-                        else if (a.st == St.FINAL)
-                            (if (sim.x.blind) "на прямой" else "через $eta с")
-                        else "ждёт $wait с",
-                        if (a.trouble != null) C.warn else if (dep) C.dep else C.arr,
-                        if (a.st == St.FINAL) (if (sim.x.blind) 0f else eta / 40f)
-                        else if (a.st == St.HOLD) 0f else wait / 30f,
-                        hot,
-                    ) {
-                        pick(a.id)
+                // Просьба улетевшего терпит, посадка нет: срочные прилетающие стоят левее.
+                val soon =
+                    q.count {
+                        it.ask == Ask.LAND && it.st == St.FINAL && it.eta < 14 && !it.cleared
+                    }
+                for ((n, l) in listOf(q.take(soon), q.drop(soon)).withIndex()) {
+                    if (n == 1)
+                        items(outs, key = { -100000 - it.id }) { o ->
+                            val bad = sim.k.cross(o)
+                            Ticket(
+                                Ic.take,
+                                if (o.st == 0) "Набор" else "Контроль",
+                                o.code,
+                                if (bad != null) "на пути ${bad.code}"
+                                else if (o.st == 0) "на ${o.door.name}" else "у границы",
+                                if (bad != null) C.warn else C.dep,
+                                late(o.askAt),
+                                bad != null,
+                            ) {
+                                sim.ink.cmd("out", o.id)
+                            }
+                        }
+                    items(l, key = { it.id }) { a ->
+                        val dep =
+                            a.st == St.STAND ||
+                                a.st == St.TAXI_OUT ||
+                                a.st == St.TAKEOFF ||
+                                a.st == St.LINEUP
+                        val eta = ceil(a.eta / a.rate).toInt()
+                        val wait = (sim.time - a.askAt).toInt()
+                        val hot =
+                            a.st == St.FINAL && !a.cleared && a.eta < 8 ||
+                                a.st != St.FINAL && a.ask != Ask.NONE && wait > 24 ||
+                                a.fuel > 0
+                        Ticket(
+                            if (a.trouble != null) Ic.warn else sign(a.ask, dep),
+                            if (a.st == St.HOLD) "Кружит"
+                            else if (a.ask == Ask.AIRWAY) "Маршрут"
+                            else if (a.app)
+                                Zone.LEGS[max(0, a.leg)].replaceFirstChar { it.uppercase() }
+                            else if (a.st == St.FINAL) (if (a.cleared) "Садится" else "Посадка")
+                            else a.ask.ru,
+                            sim.w.tag(a)?.let { "${a.code}, ${it.lowercase()}" }
+                                ?: "${a.code}, ${a.type.code}",
+                            if (a.fuel > 0) "топливо ${max(0, ceil(a.fuel - sim.time).toInt())} с"
+                            else if (a.deadline > 0 && (a.st != St.FINAL || a.flag == null))
+                                "срочно, ${ceil(a.deadline - sim.time).toInt()} с"
+                            else if (a.link != null) "ждёт пересадку"
+                            else if (a.slotTo > 0) scene.slot(a)
+                            else if (a.st == St.HOLD) "${(sim.time - a.landAt).toInt()} с"
+                            else if (a.st == St.FINAL)
+                                (if (sim.x.blind) "на прямой" else "через $eta с")
+                            else "ждёт $wait с",
+                            if (sim.w.tag(a) != null)
+                                Color(ru.akimov.podhod.view.SOFT[sim.w.rank(a).coerceAtLeast(1)])
+                            else if (a.trouble != null) C.warn else if (dep) C.dep else C.arr,
+                            if (a.st == St.FINAL) (if (sim.x.blind) 0f else eta / 40f)
+                            else if (a.st == St.HOLD) 0f else wait / 30f,
+                            hot,
+                        ) {
+                            pick(a.id)
+                        }
                     }
                 }
             }
+        }
     }
 }
 
@@ -1440,7 +1731,8 @@ private fun Controls(
                     why
                         ?: (stateOf(sim, a) +
                             if (a.deadline > 0) ". Срочно, ${ceil(a.deadline - sim.time).toInt()} с"
-                            else if (a.slotTo > 0) ", ${scene.slot(a)}" else ""),
+                            else if (a.slotTo > 0) ", ${scene.slot(a)}"
+                            else sim.u.clock(a)?.let { ", $it" } ?: ""),
                     13.sp,
                     if (why != null || a.deadline > 0) C.warn else C.dim,
                     lines = if (why != null) 2 else 1,
@@ -1457,6 +1749,19 @@ private fun Controls(
         }
         val b = ArrayList<Cmd>()
         val x = sim.x
+        val y0 = sim.y
+        if (sim.u.canCancel(a))
+            b +=
+                Cmd("Отменить взлёт", C.warn, Ic.warn) {
+                    sim.ink.cmd("cancel", a.id)
+                    close()
+                }
+        if (sim.u.canStop(a))
+            b +=
+                Cmd("Прекратить взлёт", C.loss, Ic.warn) {
+                    sim.ink.cmd("stop", a.id)
+                    close()
+                }
         val none = (a.ask == Ask.STAND || a.ask == Ask.MOVE) && sim.options(a).isEmpty()
         // Места нет: сразу предлагаем отправить того, кто его занимает.
         val h = if (none) sim.holder(a) else null
@@ -1465,34 +1770,62 @@ private fun Controls(
                 b +=
                     if (h.ask == Ask.PUSH)
                         Cmd("Вытолкнуть ${h.code}", C.main, Ic.tug) {
-                            if (sim.act(h)) Buzz.tap() else Buzz.no()
+                            if (sim.ink.cmd("act", h.id)) Buzz.tap() else Buzz.no()
                         }
                     else Cmd("Показать ${h.code}", null, Ic.eye) { show(h.id) }
         } else if (a.mute) {
             b +=
                 Cmd("Зелёный", C.good) {
-                    x.lamp(a, true)
+                    sim.ink.cmd("green", a.id)
                     close()
                 }
             b +=
                 Cmd("Красный", C.loss) {
-                    x.lamp(a, false)
+                    sim.ink.cmd("red", a.id)
                     close()
                 }
         } else if (a.ask == Ask.STAND || a.ask == Ask.MOVE)
             b += Cmd("Ближайшая", C.main, Ic.park, act)
-        else if (a.ask != Ask.NONE)
+        else if (a.ask == Ask.LAND && sim.u.shut(a) != null) {
+            if (y0.canCont(a))
+                b +=
+                    Cmd("Продолжайте заход", C.main, Ic.land) {
+                        sim.ink.cmd("cont", a.id)
+                        close()
+                    }
+        } else if (a.ask == Ask.TAKEOFF && a.st == St.TAXI_OUT && sim.u.full) {
+            b += Cmd("Взлёт с ходу", if (why == null) C.main else null, Ic.take, act)
+        } else if (a.ask == Ask.AIRWAY || sim.k.canRoute(a)) {
+            for (l in 0..2) if (l != a.leg) {
+                val g = sim.k.gap(a, l)
+                b +=
+                    Cmd(
+                        "${Zone.LEGS[l].replaceFirstChar { it.uppercase() }}, ${ceil(sim.k.eta(a, l)).toInt()} с" +
+                            if (g < 0) ", тесно" else "",
+                        if (g < 0) null else Color(LEGC[l]),
+                    ) {
+                        sim.ink.cmd("sky", a.id, "$l")
+                        close()
+                    }
+            }
+        } else if (a.ask != Ask.NONE)
             b += Cmd(a.ask.ru, if (why == null) C.main else null, sign(a.ask, true), act)
+        if (sim.k.canLoop(a))
+            b +=
+                Cmd("Вираж, +12 с") {
+                    sim.ink.cmd("loop", a.id)
+                    close()
+                }
         if (sim.canLineup(a))
             b +=
                 Cmd("Исполнительный") {
-                    sim.lineup(a)
+                    sim.ink.cmd("lineup", a.id)
                     close()
                 }
         if (sim.leader(a) != null)
             b +=
                 Cmd("После севшего") {
-                    sim.conditional(a)
+                    sim.ink.cmd("after", a.id)
                     close()
                 }
         // На кнопке только то, чем маршруты отличаются: полная запись звучит в эфире.
@@ -1508,64 +1841,64 @@ private fun Controls(
         scene.ways.forEachIndexed { i, w ->
             b +=
                 Cmd(names[i], Color(ru.akimov.podhod.view.WAYS[i])) {
-                    sim.take(a, w)
+                    sim.ink.cmd("way", a.id, w.name)
                     close()
                 }
         }
         val y = sim.y
         for ((e, k) in sim.z.exits(a)) b +=
             Cmd(
-                "Съезд ${sim.z.name(a, e)}" + if (a.want === e) " ✓" else "",
+                "По ${sim.z.name(a, e)}" + if (a.want === e) " ✓" else "",
                 when (k) {
                     0 -> C.good
                     1 -> C.warn
                     else -> C.loss
                 },
             ) {
-                sim.z.pick(a, e)
+                sim.ink.cmd("exit", a.id, "${sim.z.exits(a).indexOfFirst { it.first === e }}")
                 close()
             }
         if (sim.z.canGrass(a))
             b +=
                 Cmd("На грунтовую", C.warn) {
-                    sim.z.grass(a)
+                    sim.ink.cmd("grass", a.id)
                     close()
                 }
         if (y.canHurry(a))
             b +=
                 Cmd("Освободить быстрее", C.main) {
-                    y.hurry(a)
+                    sim.ink.cmd("hurry", a.id)
                     close()
                 }
-        if (y.canCont(a))
+        if (y.canCont(a) && sim.u.shut(a) == null)
             b +=
                 Cmd("Продолжайте заход") {
-                    y.cont(a)
+                    sim.ink.cmd("cont", a.id)
                     close()
                 }
         if (y.mid(a) != null)
             b +=
                 Cmd("От перемычки") {
-                    y.goMid(a)
+                    sim.ink.cmd("mid", a.id)
                     close()
                 }
         if (sim.v.canGap(a))
             b +=
                 Cmd("Просить окно") {
-                    sim.v.gap(a)
+                    sim.ink.cmd("gap", a.id)
                     close()
                 }
         sim.v.rival(a)?.let { q ->
             b +=
                 Cmd("Пропустить ${q.code}") {
-                    sim.v.yieldTo(a)
+                    sim.ink.cmd("yield", a.id)
                     close()
                 }
         }
         sim.v.bound(a)?.let { q ->
             b +=
                 Cmd("Граница ${q.first}") {
-                    sim.v.limit(a)
+                    sim.ink.cmd("limit", a.id)
                     close()
                 }
         }
@@ -1574,53 +1907,53 @@ private fun Controls(
         if (a.st == St.HOLD && !sim.v.burning(a))
             b +=
                 Cmd("На прямую", C.main) {
-                    x.resume(a)
+                    sim.ink.cmd("resume", a.id)
                     close()
                 }
         if (a.st == St.STAND && a.fuelWait)
             b +=
                 Cmd("Заправить первым", C.main) {
-                    x.first(a)
+                    sim.ink.cmd("first", a.id)
                     close()
                 }
         if (x.canAhead(a))
             b +=
                 Cmd("Вперёд соседа") {
-                    x.ahead(a)
+                    sim.ink.cmd("ahead", a.id)
                     close()
                 }
         if (x.canSpeed(a)) {
             b +=
                 Cmd("Быстрее") {
-                    x.speed(a, true)
+                    sim.ink.cmd("fast", a.id)
                     close()
                 }
             b +=
                 Cmd("Медленнее") {
-                    x.speed(a, false)
+                    sim.ink.cmd("slow", a.id)
                     close()
                 }
         }
         if (x.canHold(a))
             b +=
                 Cmd("Пусть кружит") {
-                    x.hold(a)
+                    sim.ink.cmd("hold", a.id)
                     close()
                 }
-        if (a.st == St.FINAL && !a.mute)
+        if (a.st == St.FINAL && !a.mute && !a.app)
             b +=
                 Cmd("Второй круг") {
-                    sim.goAround(a)
+                    sim.ink.cmd("around", a.id)
                     close()
                 }
         if (x.canDivert(a))
             b +=
                 Cmd("На запасной") {
-                    x.divert(a)
+                    sim.ink.cmd("divert", a.id)
                     close()
                 }
         if ((a.st == St.TAXI_IN || a.st == St.TAXI_OUT) && a.ask == Ask.NONE)
-            b += Cmd(if (a.waiting) "Ехать" else "Стоп") { sim.toggleHold(a) }
+            b += Cmd(if (a.waiting) "Ехать" else "Стоп") { sim.ink.cmd("halt", a.id) }
         // Любимые команды сразу за главной.
         if (fav.isNotEmpty()) {
             val head = if (a.ask != Ask.NONE) b.take(1) else emptyList()
@@ -1699,7 +2032,7 @@ private fun RadioCard(sim: Sim, d: Dialog, tick: Int) {
                         .background(C.raised)
                         .clickable {
                             if (System.currentTimeMillis() - shown > 400) {
-                                d.choose(i, sim)
+                                sim.ink.cmd("say", i)
                                 shown = System.currentTimeMillis()
                                 ver++
                             }

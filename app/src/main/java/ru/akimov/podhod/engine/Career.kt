@@ -203,6 +203,11 @@ class Career {
     var carry = ""
     val memo = HashMap<String, String>()
     var drill = 0
+    /** Версия 8: полный вылет, рабочее место, час смены (−1 — по графику). */
+    var full = true
+    var hour = -1
+    /** Версия 9: за какими местами работает игрок, сумма Seat.bit. */
+    var seats = Seat.ALL
     var omsk = 0
     var adapt = true
     val ghost = HashMap<String, Pair<Int, List<Int>>>()
@@ -303,19 +308,36 @@ class Career {
 
     fun lvl(id: String) = owned[id] ?: 0
 
-    fun unlocked(a: Airport) =
-        exp >= a.needExp && (a.needExp == 0 || a.id in exams || (at[a.id] ?: 0) > 0)
+    fun unlocked(a: Airport) = true
 
-    /** Опыта хватает, осталось сдать экзамен. */
-    fun examDue(a: Airport) = exp >= a.needExp && !unlocked(a)
+    /** Работать можно везде. Допуск нужен для надбавки: опыта хватает, экзамен не сдан. */
+    fun examDue(a: Airport) = a.needExp > 0 && exp >= a.needExp && a.id !in exams
+
+    fun licensed(a: Airport) = a.id in exams
+
+    /** 0 ночь, 1 утро, 2 день, 3 вечер. */
+    fun hourOf() =
+        if (hour in 0..3) hour
+        else
+            when (light(day)) {
+                Light.NIGHT -> 0
+                Light.DAWN -> 1
+                Light.DUSK -> 3
+                else -> 2
+            }
+
+    fun lightOf() = listOf(Light.NIGHT, Light.DAWN, Light.DAY, Light.DUSK)[hourOf()]
 
     fun density(a: Airport): Int {
         val n = at[a.id] ?: 0
         val base =
             if (a.id == "oms" || a.id == "kzn" && (at["oms"] ?: 0) == 0) 1
             else if (a.id == "svo") 3 else 2
-        return minOf(a.maxDensity, base + n / 3)
+        val real = Flow.density(a, hourOf())
+        return if (mode == 2) real else minOf(maxOf(real, base.coerceAtMost(2)), base + n / 3)
     }
+
+    fun thin(a: Airport) = Flow.thin(a, hourOf())
 
     fun mods() =
         Mods(
@@ -362,7 +384,10 @@ class Career {
                         (if (sim.night && qual("night") > 0) 0.2 else 0.0) +
                         (if (sim.wx in listOf(Wx.FOG, Wx.SNOW, Wx.STORM) && qual("bad") > 0) 0.2
                         else 0.0) +
-                        (if (qual("emerg") > 0) 0.1 else 0.0)))
+                        (if (qual("emerg") > 0) 0.1 else 0.0)) *
+                    (if (sim.setup.seats != Seat.ALL) 0.65 + 0.06 * Seat.list(sim.setup.seats).size
+                    else 1.0) *
+                    max(0.5, 1 - 0.1 * r.rewinds))
                 .roundToInt()
         val m =
             max(
@@ -370,7 +395,8 @@ class Career {
                 (1.2 * k + r.handled * 0.13 + r.score / 60.0) *
                     (0.75 + boss / 200.0) *
                     (0.7 + r.mood.coerceIn(0, 100) / 270.0) *
-                    (if (over) 1.5 else 1.0) -
+                    (if (over) 1.5 else 1.0) *
+                    (if (licensed(airport)) 1.2 else 1.0) -
                     upkeep * k -
                     (Mates.get(mate)?.price ?: 0.0) * k -
                     (if (r.stopped) 2.0 else 0.0),
@@ -414,7 +440,7 @@ class Career {
         carry = sim.w.carry().code()
         memo += sim.w.memo
         ghostKey(airport.id).let { g ->
-            if (!r.stopped && r.score > (ghost[g]?.first ?: 0))
+            if (!r.stopped && r.rewinds == 0 && r.score > (ghost[g]?.first ?: 0))
                 ghost[g] = r.score to sim.z.track.toList()
         }
         return Pay(e, (m * 10).roundToInt() / 10.0, f)
@@ -498,6 +524,9 @@ class Career {
         p("me", me)
         p("amb", amb)
         p("omsk", omsk)
+        p("full", full)
+        p("seats", seats)
+        p("hour", hour)
         p("carry", carry)
         p("memo", memo.entries.joinToString(",") { "${it.key}:${it.value}" })
         p("drill", drill)
@@ -602,6 +631,18 @@ class Career {
             list("memo").forEach { c.memo[it.substringBefore(':')] = it.substringAfter(':') }
             c.drill = i("drill", 0)
             c.omsk = i("omsk", 0).coerceIn(0, 3)
+            c.full = m["full"] != "false"
+            c.seats =
+                i(
+                        "seats",
+                        when (i("place", 0)) {
+                            1 -> Seat.GROUND
+                            2 -> Seat.TOWER
+                            else -> Seat.ALL
+                        },
+                    )
+                    .coerceIn(1, Seat.ALL)
+            c.hour = i("hour", -1).coerceIn(-1, 3)
             c.adapt = m["adapt"] != "false"
             c.dayRun = m["dayrun"].orEmpty()
             list("ghost", "|").forEach { x ->

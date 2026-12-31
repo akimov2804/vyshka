@@ -85,7 +85,14 @@ fun HallView(sim: Sim, scene: Scene, tick: Int, mod: Modifier, close: () -> Unit
 
 /** Журнал смены: ползунок времени, карта в этот миг и всё, что тогда говорили. */
 @Composable
-fun TapeScreen(sim: Sim, light: Light, season: Int, paint: Pair<Long, Long>, close: () -> Unit) {
+fun TapeScreen(
+    sim: Sim,
+    light: Light,
+    season: Int,
+    paint: Pair<Long, Long>,
+    from: ((Double) -> Unit)? = null,
+    close: () -> Unit,
+) {
     val scene =
         remember(sim) {
             Scene(sim, light).also {
@@ -203,6 +210,18 @@ fun TapeScreen(sim: Sim, light: Light, season: Int, paint: Pair<Long, Long>, clo
                     )
                     drawCircle(C.main, 9.dp.toPx(), Offset(x(u), y))
                 }
+                if (from != null)
+                    Btn(
+                        "Играть отсюда, с ${clock(u)}",
+                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        main = true,
+                        h = 44.dp,
+                        size = 15.sp,
+                        icon = Ic.play,
+                    ) {
+                        play = false
+                        from(u)
+                    }
                 Seg(listOf("Всё", "Эфир", "Тревоги"), only) { only = it }
                 LazyColumn(Modifier.weight(1f).padding(top = 6.dp), list) {
                     items(lines) { l ->

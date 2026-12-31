@@ -52,6 +52,9 @@ interface Pen {
 }
 
 /** Номер варианта маршрута — цвет на карте и в кнопке. */
+/** Цвета особых бортов по старшинству: плашка на поле и карточка внизу. */
+val TONE = listOf(0xFFFFFFFFL, 0xFF9A6A12L, 0xFF6B4BC2L, 0xFFD2601AL, 0xFFE5484DL, 0xFFE5484DL)
+val SOFT = listOf(0xFFF1E4BDL, 0xFFE2C36BL, 0xFFCDBDF2L, 0xFFFFB98AL, 0xFFFF9C8CL, 0xFFFF8577L)
 val WAYS = listOf(0xFFFFFFFFL, 0xFF6FD3FFL, 0xFFFFC247L)
 
 class Bubble(val id: Int, val x: Float, val y: Float, val w: Float, val h: Float)
@@ -114,18 +117,21 @@ class Scene(val sim: Sim, val light: Light) {
     val bubbles = ArrayList<Bubble>()
     private val sprite =
         mapOf(
-            "СВР" to "svr",
-            "ВЛГ" to "vlg",
-            "ЗАР" to "zar",
-            "МРД" to "mrd",
-            "ТГА" to "tga",
-            "ЯНТ" to "ynt",
-            "КУР" to "kur",
-            "АНТ" to "ant",
-            "ЛНГ" to "lng",
+            "АФЛ" to "svr",
+            "СБИ" to "vlg",
+            "СВР" to "zar",
+            "СДМ" to "mrd",
+            "ПБД" to "ynt",
+            "ЮТА" to "tga",
+            "ЛЛМ" to "yml",
+            "АЗО" to "azm",
+            "АУЛ" to "aul",
+            "ВАС" to "kur",
+            "ТХИ" to "ant",
+            "ЦСН" to "lng",
             "РА" to "ra",
             "СПС" to "sps",
-            "ГРЗ" to "grz",
+            "ВДА" to "grz",
             "ГОС" to "gos",
             "ССР" to "ssr",
             "РЕТ" to "ret",
@@ -148,7 +154,9 @@ class Scene(val sim: Sim, val light: Light) {
 
     private fun ask(a: Plane): Long {
         val t = sim.time - a.askAt
-        return if (a.trouble != null || a.fuel > 0) RED
+        val q = sim.w.rank(a)
+        return if (q in 1..3 && sim.w.tag(a) != null && !(a.ask == Ask.LAND && a.eta < 7)) TONE[q]
+        else if (a.trouble != null || a.fuel > 0) RED
         else if (a.link != null) WHITE
         else if (a.ask == Ask.LAND) (if (a.eta < 7) RED else if (a.eta < 13) AMBER else WHITE)
         else if (t > 24) RED else if (t > 13) AMBER else WHITE
@@ -581,6 +589,18 @@ class Scene(val sim: Sim, val light: Light) {
 
     /** Съезды для выбранного садящегося: зелёный — успеет, жёлтый — на пределе, красный — нет. */
     private fun exits(g: Pen, a: Plane?, m: Float) {
+        // Буквы рулёжек видны всегда, как таблички у настоящей полосы.
+        val busy = a != null && sim.z.exits(a).isNotEmpty()
+        if (!busy)
+            for ((e, c) in f.gates) {
+                val x = e.hold.x.toFloat()
+                val y = e.hold.y.toFloat() - 11f
+                val w = 11f * m
+                g.pin(e.hold.x.toFloat(), e.hold.y.toFloat(), -9)
+                g.box(x - w / 2, y - w / 2, w, w, 2f * m, 0xE0151A1E)
+                g.text("$c", x, y, 9f * m, 0xFFFFD23F)
+                g.unpin()
+            }
         if (a == null) return
         for ((e, k) in sim.z.exits(a)) {
             val r = a.rwy
@@ -602,7 +622,7 @@ class Scene(val sim: Sim, val light: Light) {
                 if (on) 5f else 3f,
                 (c and 0xFFFFFF) or if (on) 0xFF000000 else 0xAA000000,
             )
-            val t = sim.z.name(a, e)
+            val t = sim.z.letter(a, e)
             val z = 9f * m
             val hx = e.hold.x.toFloat()
             val hy = e.hold.y.toFloat()
@@ -1174,7 +1194,8 @@ class Scene(val sim: Sim, val light: Light) {
             g.circle(x, y, s * 0.62f, 0x33FFFFFF)
             g.circle(x, y, s * 0.62f, 0xFFFFFFFF, 1.4f)
         }
-        if (a.trouble != null) g.circle(x, y, s * 0.6f, RED, 1.8f)
+        if (a.trouble != null || sim.w.tag(a) != null)
+            g.circle(x, y, s * 0.6f, sim.w.rank(a).let { if (it in 1..3) TONE[it] else RED }, 1.8f)
         g.up = (a.lift * 70).toFloat()
         val dm = if (night) 0.8f else 1f
         g.img(name(a), x, y, s, a.hdg.toFloat(), 1f, dm)
@@ -1234,7 +1255,13 @@ class Scene(val sim: Sim, val light: Light) {
         for ((i, a) in fin.withIndex()) if (i < 3) {
             val r = a.rwy
             val up = r.d.y < 0
-            val txt = if (a.mute) "Без связи" else if (a.ask == Ask.LAND) "Посадка" else "Садится"
+            val txt =
+                if (a.mute) "Без связи"
+                else
+                    (if (a.ask == Ask.AIRWAY) "Маршрут"
+                    else if (a.app) "В зоне"
+                    else if (a.ask == Ask.LAND && sim.u.mine(a)) "Посадка" else "Садится") +
+                        (sim.w.tag(a)?.let { ": ${it.lowercase()}" } ?: "")
             val sub =
                 if (a.fuel > 0) "топливо ${max(0, ceil(a.fuel - sim.time).toInt())} с"
                 else if (sim.x.blind) a.code else "${a.code}  ${ceil(a.eta / a.rate).toInt()} с"
@@ -1323,7 +1350,7 @@ class Scene(val sim: Sim, val light: Light) {
                 g.unpin()
                 continue
             }
-            if (a.ask != Ask.NONE) {
+            if (a.ask != Ask.NONE && sim.u.mine(a)) {
                 val wake = if (a.ask == Ask.TAKEOFF) sim.wakeLeft(a) else 0
                 val sub =
                     if (wake > 0) "след $wake с"

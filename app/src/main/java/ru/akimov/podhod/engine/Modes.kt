@@ -44,14 +44,18 @@ class Plan(
     /** Код для обмена: та же смена с теми же бортами. */
     fun share(seed: Long): String {
         val x = code().replace("Моя смена", "Смена")
-        return "ВЫШКА5:$seed:${x.hashCode()}:$x"
+        return "TOWER5:$seed:${x.hashCode()}:$x"
     }
 
     companion object {
         fun open(s: String?): Pair<Plan, Long>? =
             try {
                 val p = s!!.trim().split(":", limit = 4)
-                require(p.size == 4 && p[0].endsWith("ВЫШКА5") && p[3].hashCode() == p[2].toInt())
+                require(
+                    p.size == 4 &&
+                        (p[0].endsWith("TOWER5") || p[0].endsWith("ВЫШКА5")) &&
+                        p[3].hashCode() == p[2].toInt()
+                )
                 parse(p[3])!! to p[1].toLong()
             } catch (e: Exception) {
                 null

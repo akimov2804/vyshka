@@ -15,7 +15,11 @@ private val words =
         "Тягач" to "Tug",
         "Перегон" to "Move",
         "Запуск" to "Start up",
-        "Руление" to "Taxi",
+        "Взлёт с ходу" to "Rolling take-off",
+        "Предварительный" to "Taxi to holding point",
+        "Разрешение" to "Departure clearance",
+        "Отменить взлёт" to "Cancel take-off",
+        "Прекратить взлёт" to "Stop take-off",
         "Передать" to "Hand over",
         "В ангар" to "To hangar",
         "Садится" to "Landing",
@@ -47,6 +51,7 @@ private val words =
         "Омск" to "Omsk",
         "Казань" to "Kazan",
         "Тикси" to "Tiksi",
+        "Норильск" to "Norilsk",
         "Санкт-Петербург" to "Saint Petersburg",
         "Екатеринбург" to "Yekaterinburg",
         "Сочи" to "Sochi",
@@ -63,12 +68,30 @@ private val words =
         "Смена прервана" to "Shift stopped",
     )
 private val starts =
-    mapOf("Вытолкнуть " to "Push back ", "Показать " to "Show ", "Пропустить " to "Give way to ", "Граница " to "Limit ", "Съезд " to "Exit ", "Через " to "Via ")
+    mapOf("Вытолкнуть " to "Push back ", "Показать " to "Show ", "Пропустить " to "Give way to ", "Граница " to "Limit ", "По " to "Via ", "Через " to "Via ")
+
+private val letters =
+    mapOf(
+        "Альфа" to "Alfa",
+        "Браво" to "Bravo",
+        "Чарли" to "Charlie",
+        "Дельта" to "Delta",
+        "Эхо" to "Echo",
+        "Фокстрот" to "Foxtrot",
+        "Гольф" to "Golf",
+        "Хотэл" to "Hotel",
+        "Индия" to "India",
+        "Джульетт" to "Juliett",
+        "Кило" to "Kilo",
+        "Лима" to "Lima",
+    )
+
+private fun spelled(s: String) = letters.entries.fold(s) { t, (a, b) -> t.replace(a, b) }
 
 fun tr(s: String): String {
     if (!english) return s
     words[s]?.let { return it }
-    for ((a, b) in starts) if (s.startsWith(a)) return b + s.drop(a.length)
+    for ((a, b) in starts) if (s.startsWith(a)) return b + spelled(s.drop(a.length))
     return s
 }
 

@@ -107,7 +107,7 @@ private class App {
         val lesson = m == Mode.LESSON
         val sim =
             when (m) {
-                Mode.LESSON -> Sim(a, 1, 1e9, 7, events = false, tutorial = true, variant = 0)
+                Mode.LESSON -> Sim(a, 1, 1e9, 7, events = false, tutorial = true, variant = 0, setup = Setup(full = true))
                 Mode.PLAY -> Sim(a, max(1, a.maxDensity - 1), 360.0, seed, weather = snow, night = light != Light.DAY)
                 else ->
                     Sim(

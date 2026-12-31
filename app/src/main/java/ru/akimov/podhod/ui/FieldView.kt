@@ -319,7 +319,7 @@ fun artName(sim: Sim, season: Int) =
     else
         sim.airport.art +
             when {
-                sim.wx == Wx.SNOW || season == 3 || sim.airport.id == "sev" -> "_s"
+                sim.wx == Wx.SNOW || sim.airport.season(season) == 3 -> "_s"
                 season == 1 -> "_a"
                 season == 2 -> "_p"
                 else -> ""
@@ -327,10 +327,7 @@ fun artName(sim: Sim, season: Int) =
 
 fun nightName(sim: Sim, season: Int) =
     sim.airport.art +
-        if (
-            sim.airport.id != "own" && (sim.wx == Wx.SNOW || season == 3 || sim.airport.id == "sev")
-        )
-            "_ns"
+        if (sim.airport.id != "own" && (sim.wx == Wx.SNOW || sim.airport.season(season) == 3)) "_ns"
         else "_n"
 
 /** Картинка шире самого поля: по бокам и сверху видно, что за забором. */

@@ -85,6 +85,27 @@ class Field(
     fun route(from: V, to: V) = path(edges, from, to)
 
     var name: (Edge) -> String = { "" }
+    /**
+     * Рулёжки, по которым сходят с полосы: буквы снизу вверх, у торца посадки своя буква тоже есть.
+     */
+    val gates: List<Pair<Exit, Char>> by lazy {
+        val r = ArrayList<Pair<Exit, Char>>()
+        var n = 0
+        for (rw in exits.map { it.rw }.distinct().sortedBy { runways[it].a.x }) {
+            val ex = exits.filter { it.rw == rw }
+            val rows = ArrayList<Double>()
+            for (y in (ex.map { it.hold.y } + runways[rw].a.y).sortedDescending()) if (
+                rows.none { abs(it - y) < 14 }
+            )
+                rows += y
+            for (e in ex) r +=
+                e to 'A' + (n + rows.indexOfFirst { abs(it - e.hold.y) < 14 }).coerceAtMost(11)
+            n += rows.size
+        }
+        r
+    }
+
+    fun letter(e: Exit) = gates.firstOrNull { it.first === e }?.second ?: 'A'
 }
 
 /** Кратчайший путь. toll — надбавка за ребро, ею отталкиваемся от уже занятых рулёжек. */
@@ -167,6 +188,22 @@ class Airport(
     val retro: Boolean = false,
     val build: (Int) -> Field,
 ) {
+    /** Как зовут того, кто ведёт полосу: Старт или Вышка. */
+    val role
+        get() = if (call.endsWith("Старт")) "Старт" else "Вышка"
+
+    val ground
+        get() = call.substringBefore("-") + "-Руление"
+
+    /** В аэропортах, где вышки в позывном нет, экипажи обращаются к Старту. */
+    fun speak(t: String) = if (role == "Старт") t.replace("Вышка,", "Старт,") else t
+
+    /** Где снег лежит всегда или кроме лета. */
+    fun season(q: Int) = if (id == "sev" || id == "nsk" && q != 0) 3 else q
+
+    val polar
+        get() = id == "sev" || id == "nsk"
+
     /** Имя картинки: у Омска своя на каждый этап стройки. */
     val art
         get() = if (id == "oms" && World.omsk > 0) "oms${World.omsk}" else id
@@ -257,7 +294,7 @@ object World {
                 tag(
                     e,
                     mapOf(m to "M", ln to "перрон"),
-                    mapOf(180.0 to "H", 268.0 to "G", 350.0 to "F", 492.0 to "E"),
+                    mapOf(180.0 to "M4", 268.0 to "M3", 350.0 to "M2", 492.0 to "M1"),
                 )
             }
         }
@@ -308,7 +345,7 @@ object World {
                 .sortedBy { it.s }
         return Field(360.0, 600.0, listOf(rl, rr), exits, b.e, st, V(292.0, thrR), V(r, thrR))
             .also { f ->
-                f.name = { e -> tag(e, mapOf(ml to "A", mr to "B"), mapOf(y0 to "перрон")) }
+                f.name = { e -> tag(e, mapOf(ml to "M", mr to "N"), mapOf(y0 to "перрон")) }
             }
     }
 
@@ -351,7 +388,7 @@ object World {
                     tag(
                         e,
                         mapOf(m to "M", ln to "N"),
-                        mapOf(325.0 to "E", 396.0 to "D", 480.0 to "C"),
+                        mapOf(325.0 to "M3", 396.0 to "M2", 480.0 to "M1"),
                     )
                 }
             }
@@ -449,7 +486,6 @@ object World {
         bot: Double,
         ex: List<Double>,
         links: List<Double>,
-        letters: String,
         st: List<Stand>,
     ): Field {
         val up = v == 0
@@ -476,7 +512,7 @@ object World {
                 tag(
                     e,
                     mapOf(m to "M", ln to "перрон"),
-                    links.mapIndexed { i, y -> y to letters.substring(i, i + 1) }.toMap(),
+                    links.mapIndexed { i, y -> y to "M${links.size - i}" }.toMap(),
                 )
             }
         }
@@ -504,7 +540,6 @@ object World {
             if (z > 0) listOf(100.0, 232.0, 302.0, 372.0, 500.0)
             else listOf(100.0, 232.0, 372.0, 500.0),
             listOf(130.0, 291.0, 456.0),
-            "CBA",
             listOf(
                 s("1", 200.0),
                 s("2", 236.0),
@@ -542,7 +577,6 @@ object World {
             490.0,
             listOf(110.0, 300.0, 390.0, 490.0),
             listOf(196.0, 420.0),
-            "BA",
             listOf(
                 s("1", 230.0),
                 s("2", 268.0),
@@ -575,7 +609,6 @@ object World {
             530.0,
             listOf(70.0, 200.0, 395.0, 530.0),
             listOf(130.0, 262.0, 356.0, 490.0),
-            "DCBA",
             listOf(
                 s("1", 206.0),
                 s("2", 241.0),
@@ -600,11 +633,10 @@ object World {
             96.0,
             150.0,
             ln,
-            130.0,
-            470.0,
-            listOf(130.0, 235.0, 350.0, 470.0),
+            60.0,
+            540.0,
+            listOf(60.0, 215.0, 385.0, 540.0),
             listOf(215.0, 300.0, 385.0),
-            "CBA",
             listOf(245.0, 279.0, 321.0, 355.0).mapIndexed { i, y ->
                 Stand("${i + 1}", V(248.0, y), 90.0, V(ln, y), bridge = false)
             } +
@@ -620,6 +652,32 @@ object World {
         )
     }
 
+    /** Норильск: одна полоса 01/19, перрон у вокзала. */
+    private fun norilsk(v: Int): Field {
+        val ln = 150.0
+        fun s(id: String, y: Double, big: Boolean = false, cargo: Boolean = false) =
+            Stand(id, V(if (big) 103.0 else 106.0, y), 270.0, V(ln, y), big, cargo, false)
+        return comb(
+            v,
+            "01" to "19",
+            268.0,
+            214.0,
+            ln,
+            74.0,
+            526.0,
+            listOf(74.0, 215.0, 385.0, 526.0),
+            listOf(160.0, 293.0, 436.0),
+            listOf(
+                s("1", 192.0),
+                s("2", 228.0),
+                s("3", 264.0),
+                s("4", 322.0, true),
+                s("5", 364.0),
+                s("Г", 404.0, true, true),
+            ),
+        )
+    }
+
     private fun bykovo(v: Int): Field {
         val ln = 176.0
         return comb(
@@ -632,7 +690,6 @@ object World {
             510.0,
             listOf(90.0, 220.0, 370.0, 510.0),
             listOf(195.0, 300.0, 430.0),
-            "ВБА",
             listOf(228.0, 262.0, 330.0, 364.0, 398.0).mapIndexed { i, y ->
                 Stand("${i + 1}", V(132.0, y), 270.0, V(ln, y), bridge = false)
             } +
@@ -720,7 +777,7 @@ object World {
                         tag(
                             e,
                             mapOf(m to "M", ln to "перрон"),
-                            mapOf(104.0 to "D", 222.0 to "C", 345.0 to "B", 470.0 to "A"),
+                            mapOf(104.0 to "M4", 222.0 to "M3", 345.0 to "M2", 470.0 to "M1"),
                         )
                 }
             }
@@ -792,7 +849,7 @@ object World {
                 f.name = { e ->
                     tag(
                         e,
-                        mapOf(a to "A", l1 to "запад", l2 to "восток", b0 to "B"),
+                        mapOf(a to "M", l1 to "запад", l2 to "восток", b0 to "N"),
                         mapOf(lo to "K", hi to "L"),
                     )
                 }
@@ -850,7 +907,7 @@ object World {
                     tag(
                         e,
                         mapOf(m to "M", ln to "перрон"),
-                        mapOf(320.0 to "C", 400.0 to "B", 490.0 to "A"),
+                        mapOf(320.0 to "M3", 400.0 to "M2", 490.0 to "M1"),
                     )
                 }
             }
@@ -866,7 +923,7 @@ object World {
             Airport(
                 "oms",
                 "Омск",
-                "Омск-Вышка",
+                "Омск-Старт",
                 "Одна полоса, свой терминал и Иртыш за торцом. Отсюда все начинают.",
                 0,
                 4,
@@ -891,7 +948,7 @@ object World {
                 "sev",
                 "Тикси",
                 "Тикси-Вышка",
-                "Край земли: короткая полоса, снег почти всегда, лоси на рулёжке.",
+                "Берег моря Лаптевых. Полоса три километра, а рейсов почти нет. Снег, полярная ночь и звери на рулёжке.",
                 250,
                 3,
                 2,
@@ -899,6 +956,19 @@ object World {
                 setOf("SU95", "AT76", "L410", "C172"),
             ) {
                 tiksi(it)
+            },
+            Airport(
+                "nsk",
+                "Норильск",
+                "Норильск-Старт",
+                "Тундра, скала рядом с полосой и метель по полгода. Рейсов немного, но возить сюда больше не на чем.",
+                650,
+                3,
+                2,
+                V(112.0, 552.0),
+                setOf("B738", "A320", "A321", "SU95", "AT76", "L410", "C172"),
+            ) {
+                norilsk(it)
             },
             Airport(
                 "led",
@@ -1075,7 +1145,6 @@ object World {
                 bot,
                 (0 until d.exits).map { top + (bot - top) * it / (d.exits - 1) },
                 links,
-                "ABCDE",
                 st,
             )
         }
@@ -1090,7 +1159,7 @@ class Airline(
     val cargo: Boolean = false,
 )
 
-/** Авиакомпании вымышленные. Чтобы поставить свои, достаточно поменять этот список. */
+/** Кто летает. Чтобы поставить другие авиакомпании, достаточно поменять этот список. */
 object Fleet {
     val types =
         listOf(
@@ -1116,25 +1185,30 @@ object Fleet {
                 AcType("LI2", Size.S, "li2", "Ли-2"),
             )
             .associateBy { it.code }
+    /** Позывные настоящие, раскраски выдуманные: чужих логотипов в игре нет. */
     val airlines =
         listOf(
-            Airline("СВР", "Северный", listOf("A320", "A321", "B738", "A333", "SU95")),
-            Airline("ВЛГ", "Волга", listOf("SU95", "MC21", "A320")),
-            Airline("ЗАР", "Заря", listOf("B738", "A321")),
-            Airline("МРД", "Меридиан", listOf("B77W", "A333", "A321", "A320")),
-            Airline("ТГА", "Тайга", listOf("AT76", "L410", "SU95")),
-            Airline("ЯНТ", "Янтарь", listOf("A320", "MC21")),
-            Airline("КУР", "Урал-Карго", listOf("IL96", "B738"), true),
-            Airline("АНТ", "Анатолия", listOf("B738", "A321", "A333")),
-            Airline("ЛНГ", "Лунган", listOf("A333", "B77W")),
+            Airline("АФЛ", "Аэрофлот", listOf("A320", "A321", "B738", "A333", "SU95")),
+            Airline("АФЛ", "Аэрофлот", listOf("A320", "A321", "B738", "B77W")),
+            Airline("СБИ", "Сибирь", listOf("A320", "A321", "B738")),
+            Airline("СВР", "Свердловский", listOf("A320", "A321")),
+            Airline("СДМ", "Россия", listOf("B77W", "A333", "A320", "B738")),
+            Airline("ПБД", "Победа", listOf("B738")),
+            Airline("ЮТА", "ЮТэйр", listOf("AT76", "B738", "AT76")),
+            Airline("ЛЛМ", "Ямал", listOf("SU95", "A320")),
+            Airline("АЗО", "Азимут", listOf("SU95")),
+            Airline("АУЛ", "Смартавиа", listOf("B738", "A320")),
+            Airline("ВАС", "Атран", listOf("B738"), true),
+            Airline("ТХИ", "Туркиш", listOf("B738", "A321", "A333")),
+            Airline("ЦСН", "Чайна Саузерн", listOf("A333", "B77W")),
         )
     /** Не ходят по расписанию: частники, гости и борты старых лет. */
     val special =
         listOf(
             Airline("РА", "Борт", listOf("C172")),
             Airline("СПС", "Спасатель", listOf("BE20")),
-            Airline("ГРЗ", "Полюс-Карго", listOf("A124", "IL76"), true),
-            Airline("ГОС", "Спецборт", listOf("A333")),
+            Airline("ВДА", "Волга-Днепр", listOf("A124", "IL76"), true),
+            Airline("ГОС", "Спецборт", listOf("IL96")),
         )
     val retro =
         listOf(

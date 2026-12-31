@@ -62,6 +62,7 @@ class Ground(private val s: Sim, private val set: Setup) {
             } *
             (if (s.mods.roll < 1) 0.85 else 1.0) *
             (if (a.hurry) 0.82 else 1.0) *
+            s.v.roll(r) *
             (if (s.wx == Wx.RAIN || s.wx == Wx.STORM) 1.12 else 1.0 + 0.3 * s.snow) *
             (if (s.has(Rule.GRIP) && s.x.grip < 0.35) 1.1 else 1.0)
     }
@@ -87,22 +88,25 @@ class Ground(private val s: Sim, private val set: Setup) {
         else l.map { it to if (it.s >= n) 0 else if (it.s >= n * 0.84) 1 else 2 }
     }
 
-    fun name(a: Plane, e: Exit) =
-        "${a.fld.exits.filter { it.rw == a.rw }.sortedBy { it.s }.indexOf(e) + 1}"
+    /** Имя рулёжки, как его говорят в эфире, и буква на карте. */
+    fun name(a: Plane, e: Exit) = Nato.say(a.fld.letter(e))
+
+    fun letter(a: Plane, e: Exit) = "${a.fld.letter(e)}"
 
     fun pick(a: Plane, e: Exit) {
         val k = exits(a).firstOrNull { it.first === e }?.second ?: return
         s.radio {
             if (a.st != St.FINAL) return@radio
             if (k == 2) {
-                s.atc2(a, "освобождайте через съезд ${name(a, e)}")
-                s.pilot(a, "Не успеем затормозить, ${a.call}, возьмём следующий.")
+                s.atc2(a, "освобождение по ${name(a, e)} разрешаю")
+                s.pilot(a, "Не успеем затормозить, ${a.call}, возьмём следующую.")
                 s.talk(0.6)
             } else
                 s.order(
                     a,
-                    "освобождайте через съезд ${name(a, e)}",
-                    if (k == 1) "Съезд ${name(a, e)}, постараемся" else "Съезд ${name(a, e)}",
+                    "освобождение по ${name(a, e)} разрешаю",
+                    if (k == 1) "По ${name(a, e)}, постараемся"
+                    else "Освобождение по ${name(a, e)}",
                     null,
                 ) {
                     a.want = e
@@ -430,7 +434,7 @@ class Ground(private val s: Sim, private val set: Setup) {
     fun acts(): List<Act> =
         acts6() +
             s.planes
-                .filter { it.link != null && it.linkAt > time + 4 && !it.linkBus }
+                .filter { !set.start && it.link != null && it.linkAt > time + 4 && !it.linkBus }
                 .map { a ->
                     Act("Автобус для пересадки к ${a.code}, ${a.linkN} чел.", false) {
                         a.linkBus = true

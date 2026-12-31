@@ -14,8 +14,8 @@ android {
         applicationId = "ru.akimov.podhod"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "7.5"
+        versionCode = 20
+        versionName = "9.0"
     }
     signingConfigs {
         // The key comes from environment variables in GitHub Actions, otherwise the debug one is used

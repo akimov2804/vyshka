@@ -68,7 +68,9 @@ class Speech(private val keys: Set<String>) {
                 }
                 if (hit > 0) {
                     runway =
-                        w[i + hit - 1].lowercase().startsWith("полос") ||
+                        w[i + hit - 1].lowercase().let { q ->
+                            q.startsWith("полос") || q == "впп"
+                        } ||
                             w[i + hit - 1].lowercase() == "runway" ||
                             w[i + hit - 1].lowercase() in listOf("на", "с") &&
                                 Regex("[0-9]{2}[A-ZЛПЦ]?")

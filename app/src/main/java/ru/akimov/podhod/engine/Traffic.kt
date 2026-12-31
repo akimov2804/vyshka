@@ -2,7 +2,7 @@ package ru.akimov.podhod.engine
 
 import kotlin.math.*
 
-/** Рейс, о котором диспетчер знает чуть больше обычного. Приоритет есть только у санитарного. */
+/** Рейс, о котором диспетчер знает чуть больше обычного. */
 class Tale(
     val id: String,
     val arr: Boolean,
@@ -189,6 +189,107 @@ class Traffic(private val s: Sim, private val set: Setup) {
 
     private fun clock(t: Double) = "${t.toInt() / 60}:${"%02d".format(t.toInt() % 60)}"
 
+    // ---------- Особые борты ----------
+    /** Кто следующим придёт с особой просьбой и сколько их ещё будет за смену. */
+    private var soon: Flag? = null
+    private var flags =
+        if (live && s.events && !s.airport.retro) (if (s.length > 400) 4 else 2) else 0
+
+    /** Вместо окна с разговором: следующий прилетающий сам скажет, что у него случилось. */
+    internal fun raise(): Boolean {
+        if (flags <= 0 || soon != null || s.planes.any { it.arriving && rank(it) > 1 }) return false
+        val l = Flags.all.filter { it.density <= s.density && it.id !in s.seenEvents }
+        val f =
+            (l.filter { it.id !in s.skipEvents }.ifEmpty { l }).randomOrNull(s.rnd) ?: return false
+        soon = f
+        s.seenEvents += f.id
+        return true
+    }
+
+    /** Ставит борту особую метку перед первым вызовом. */
+    internal fun flagged(a: Plane): Flag? {
+        if (a.airline.code == "СПС") {
+            a.flag = Flags.rescue
+            return a.flag
+        }
+        if (a.airline.code == "ГОС") {
+            a.flag = Flags.of("state")
+            return a.flag
+        }
+        val f = soon ?: return null
+        if (a.type.sprite == "ga" || a.trouble != null || a.airline.cargo && f.rank < 4) return null
+        soon = null
+        flags--
+        put(a, f)
+        return f
+    }
+
+    internal fun put(a: Plane, f: Flag) {
+        a.flag = f
+        s.newAlert++
+        if (f.rank < 2) return
+        a.deadline =
+            time +
+                a.eta / a.rate +
+                (when (f.rank) {
+                    5 -> 22
+                    4 -> 28
+                    else -> 40
+                })
+        if (f.rank > 2) a.trouble = "flag"
+        a.onSafe = { it.note("${a.call}: ${f.ok}", if (f.rank > 3) 5 else 4) }
+        a.onLate = {
+            it.note(
+                "${a.call} ${if (f.rank == 2) "задержали, а рейс литерный." else f.bad}",
+                if (f.rank > 3) -8 else -5,
+            )
+        }
+    }
+
+    /** Старшинство борта в очереди. */
+    fun rank(a: Plane): Int =
+        max(
+            a.flag?.rank ?: 0,
+            when {
+                claims.any { it.a === a && it.known && it.level == 2 } -> 5
+                a.trouble == null -> if (a.tale?.med == true) 3 else 0
+                a.trouble in listOf("fuel", "шасси", "prio") -> 5
+                a.trouble in listOf("pan", "back", "bird") -> 4
+                a.trouble == "vip" -> 2
+                else -> 3
+            },
+        )
+
+    /** Короткая метка для плашки и карточки: что с бортом. */
+    fun tag(a: Plane): String? =
+        if (a.st == St.STAND || a.st == St.TAXI_OUT || a.st == St.TAKEOFF) null
+        else
+            a.flag?.short
+                ?: when (a.trouble) {
+                    null -> if (a.tale?.med == true) "Санитарный" else null
+                    "vip" -> "Литерный"
+                    "шасси" -> "Шасси"
+                    "pan" -> "Срочность"
+                    "back" -> "Возврат"
+                    "bird" -> "Птица"
+                    "fuel" -> "Топливо"
+                    else ->
+                        claims
+                            .firstOrNull { it.a === a }
+                            ?.let { if (it.fuel) "Топливо" else "Больной" } ?: "Срочно"
+                }
+
+    /** Кого пропустили вперёд кого. */
+    internal fun order(first: Plane, second: Plane) {
+        val f = rank(first)
+        val r = rank(second)
+        if (f > r) {
+            s.rep.bonus += 2
+            s.note("${first.call} пропустили вперёд ${second.call} по приоритету.", 0)
+        } else if (f < r)
+            s.note("${first.call} поставили перед ${second.call}, а приоритет у второго.", -3)
+    }
+
     // ---------- Порядок очереди ----------
     private var claimAt =
         if (live && s.has(Rule.PRIO) && s.length > 150 && (set.endless || chance(0.6)))
@@ -229,13 +330,15 @@ class Traffic(private val s: Sim, private val set: Setup) {
     }
 
     internal fun claim(a: Plane, fuel: Boolean, level: Int, second: Boolean) {
-        claims += Claim(a, fuel, level, time, second)
+        val c = Claim(a, fuel, if (fuel) level else max(1, level), time, second)
+        claims += c
         s.newAlert++
-        s.pilot(
-            a,
-            if (fuel) "${s.airport.call}, ${a.call}, у нас мало топлива."
-            else "${s.airport.call}, ${a.call}, на борту больной.",
-        )
+        // О больном экипаж говорит сразу и прямо, переспрашивать нужно только про топливо.
+        if (!fuel) {
+            answer(c)
+            return
+        }
+        s.pilot(a, "${s.airport.call}, ${a.call}, у нас мало топлива.")
     }
 
     private fun ask(c: Claim) {
@@ -261,8 +364,7 @@ class Traffic(private val s: Sim, private val set: Setup) {
                 c.level == 2 -> "МЭЙДЭЙ, ${a.call}, человек без сознания, просим посадку первыми."
                 c.level == 1 && c.fuel -> "ПАН-ПАН, ${a.call}, топлива на один заход."
                 c.level == 1 -> "ПАН-ПАН, ${a.call}, состояние тяжёлое, просим посадку без очереди."
-                c.fuel -> "Нет, минимальный остаток, бедствие не объявляем, ${a.call}."
-                else -> "Нет, состояние стабильное, нужен врач у трапа, ${a.call}."
+                else -> "Нет, минимальный остаток, бедствие не объявляем, ${a.call}."
             },
         )
         if (c.level > 0 && a.st in listOf(St.FINAL, St.HOLD, St.AWAY)) {
@@ -286,10 +388,7 @@ class Traffic(private val s: Sim, private val set: Setup) {
         for (c in claims) {
             val a = c.a
             if (!c.known && !c.asked && time - c.at > 17) {
-                s.note(
-                    "${a.call} сказал про ${if (c.fuel) "топливо" else "больного"}, а вы не переспросили.",
-                    -3,
-                )
+                s.note("${a.call} сказал про топливо, а вы не переспросили.", -3)
                 if (c.level > 0) answer(c) else c.known = true
             }
             // Минимальный остаток приоритета не даёт, но и кружить с ним нельзя.
@@ -309,7 +408,17 @@ class Traffic(private val s: Sim, private val set: Setup) {
 
     internal fun landed(a: Plane) {
         // Помощь считается оказанной с касанием, а не на стоянке.
-        if (a.trouble == "prio" && a.deadline > 0) {
+        if (a.flag?.rank == 1) {
+            s.note("${a.call}: ${a.flag!!.ok}", 1)
+        }
+        val h =
+            s.planes.firstOrNull {
+                it.st == St.HOLD && rank(it) > max(1, rank(a)) && time - it.landAt > 25
+            }
+        if (h != null) s.note("${a.call} сел раньше ${h.call}, а приоритет у второго.", -3)
+        if (
+            (a.trouble == "prio" || a.trouble == "flag" || a.flag?.id == "state") && a.deadline > 0
+        ) {
             a.deadline = 0.0
             a.trouble = null
             a.onSafe?.invoke(s)
@@ -344,6 +453,7 @@ class Traffic(private val s: Sim, private val set: Setup) {
     internal fun came(a: Plane) {
         if (
             left > 0 &&
+                a.flag == null &&
                 time > 12 &&
                 s.length - time > 60 &&
                 a.trouble == null &&
@@ -472,28 +582,24 @@ class Traffic(private val s: Sim, private val set: Setup) {
     fun acts(): List<Act> =
         claims
             .filter { need(it) }
-            .map { c ->
-                Act(
-                    "${c.a.code}, ${if (c.fuel) "мало топлива" else "больной"}: уточнить, бедствие?",
-                    true,
-                ) {
-                    ask(c)
-                }
-            }
+            .map { c -> Act("${c.a.code}, мало топлива: уточнить, бедствие?", true) { ask(c) } }
 
     /** Подпись к борту в карточке. */
     fun mark(a: Plane): String? {
+        if (a.st != St.STAND && a.st != St.TAXI_OUT)
+            a.flag?.let {
+                return "${it.about.replaceFirstChar { c -> c.uppercase() }}. ${Flags.NAMES[it.rank]}"
+            }
         claims
             .firstOrNull { it.a === a && it.known && a.arriving && a.st != St.TAXI_IN }
             ?.let {
                 return if (it.level == 2) "Бедствие: садится первым"
                 else if (it.level == 1) "Срочность: садится вслед за бедствием"
-                else if (it.fuel) "Минимальный остаток: очередь обычная, но кружить нельзя"
-                else "Врач у трапа, очередь обычная"
+                else "Минимальный остаток: очередь обычная, но кружить нельзя"
             }
         return a.tale?.let {
             it.about.replaceFirstChar { c -> c.uppercase() } +
-                if (it.med) ". Санитарному дают дорогу" else ". Очередь обычная"
+                if (it.med) ". Впереди литерных и обычных" else ". Очередь обычная"
         }
     }
 
@@ -517,12 +623,16 @@ class Traffic(private val s: Sim, private val set: Setup) {
             val x = time / s.length
             if (told == 0 && x > top - 0.24) {
                 told = 1
-                s.say(Who.PILOT, "Подход", "Вышка, дальше пойдёт плотно, готовьте стоянки")
+                s.say(
+                    Who.PILOT,
+                    "Подход",
+                    "${s.airport.role}, дальше пойдёт плотно, готовьте стоянки",
+                )
                 s.talk(0.8)
             }
             if (told == 1 && x > top + 0.14) {
                 told = 2
-                s.say(Who.PILOT, "Подход", "Вышка, волна прошла, дальше по одному")
+                s.say(Who.PILOT, "Подход", "${s.airport.role}, волна прошла, дальше по одному")
                 s.talk(0.8)
             }
         }

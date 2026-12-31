@@ -213,17 +213,20 @@ private fun Leave(stay: () -> Unit, out: () -> Unit) {
     }
 }
 
-private val marks =
+internal val marks =
     mapOf(
-        "СВР" to "svr",
-        "ВЛГ" to "vlg",
-        "ЗАР" to "zar",
-        "МРД" to "mrd",
-        "ТГА" to "tga",
-        "ЯНТ" to "ynt",
-        "КУР" to "kur",
-        "АНТ" to "ant",
-        "ЛНГ" to "lng",
+        "АФЛ" to "svr",
+        "СБИ" to "vlg",
+        "СВР" to "zar",
+        "СДМ" to "mrd",
+        "ПБД" to "ynt",
+        "ЮТА" to "tga",
+        "ЛЛМ" to "yml",
+        "АЗО" to "azm",
+        "АУЛ" to "aul",
+        "ВАС" to "kur",
+        "ТХИ" to "ant",
+        "ЦСН" to "lng",
     )
 
 @Composable

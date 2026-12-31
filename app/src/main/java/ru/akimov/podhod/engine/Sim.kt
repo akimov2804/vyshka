@@ -30,9 +30,12 @@ enum class Ask(val ru: String) {
     TUG("Тягач"),
     MOVE("Перегон"),
     START("Запуск"),
-    TAXI("Руление"),
+    TAXI("Предварительный"),
     BYE("Передать"),
     HANGAR("В ангар"),
+    CLEAR("Разрешение"),
+    PASS("Передать"),
+    AIRWAY("Маршрут"),
 }
 
 enum class Who {
@@ -147,6 +150,13 @@ class Plane(val id: Int, val airline: Airline, val num: Int, val type: AcType) {
     var pauseUntil = 0.0
     var cap: Captain? = null
     var byeBy = 0.0
+    /** Что с бортом не так или чем он важен. */
+    var flag: Flag? = null
+    /** Точка входа в зону, маршрут захода, ведёт ли его Подход и до какого времени он в вираже. */
+    var door = -1
+    var leg = -1
+    var app = false
+    var loop = 0.0
     var tale: Tale? = null
     var tale0 = 0.0
     var eta1 = 0.0
@@ -160,6 +170,16 @@ class Plane(val id: Int, val airline: Airline, val num: Int, val type: AcType) {
     var linkFrom = -1.0
     var linkAt = -1.0
     var linkBus = false
+    /** Полный вылет: город, код ответчика, разрешение получено. */
+    var city = ""
+    var squawk = ""
+    var routed = false
+    /** На частоте Руления. */
+    var gnd = false
+    /** Когда по расписанию быть на стоянке. */
+    var sta = 0.0
+    /** Прекращает взлёт. */
+    var halt = false
     val arriving
         get() =
             st == St.HOLD || st == St.FINAL || st == St.ROLLOUT || st == St.TAXI_IN || st == St.AWAY
@@ -200,6 +220,8 @@ class Report {
     var stopped = false
     var mood = 80
     var diverted = 0
+    /** Сколько раз смену перематывали. */
+    var rewinds = 0
     var late = 0.0
     var calm = false
     /** Сколько секунд просьбы каждого вида ждали ответа и сколько их было. */
@@ -316,14 +338,16 @@ class Sim(
                     )
                     .toSet() + setup.force.filter { it.twist }
 
-    fun has(r: Rule) = r in rules && (!r.twist || r in live)
+    fun has(r: Rule) =
+        r in rules && (!r.twist || r in live) ||
+            setup.full && (r == Rule.TAXI || r == Rule.LINEUP || r == Rule.START)
 
     val guests = ArrayList<String>()
     val wx =
         weather
             ?: if (!has(Rule.WEATHER) || tutorial) Wx.CLEAR
             else
-                (if (airport.id == "sev") listOf(Wx.CLEAR, Wx.FOG, Wx.SNOW, Wx.SNOW, Wx.SNOW)
+                (if (airport.polar) listOf(Wx.CLEAR, Wx.FOG, Wx.SNOW, Wx.SNOW, Wx.SNOW)
                     else
                         listOf(
                             Wx.CLEAR,
@@ -358,7 +382,7 @@ class Sim(
                 !tutorial &&
                 airport.variants > 1 &&
                 length > 170 &&
-                rnd.nextDouble() < 0.65
+                rnd.nextDouble() < 0.8
         )
             length * rnd.nextDouble(0.35, 0.6)
         else 1e12
@@ -406,7 +430,8 @@ class Sim(
             (if (field.runways.size == 1) 1.2 else 1.0) *
             (if (wx == Wx.FOG) 1.25 else if (wx == Wx.SNOW) 1.15 else 1.0) *
             (if (has(Rule.FREQ)) 1.12 else 1.0) *
-            setup.theme.gap
+            setup.theme.gap *
+            setup.thin
     private val space = if (wx == Wx.FOG) 12.0 else 9.0
     private val sight
         get() = if (wx == Wx.FOG) mods.look * 0.62 else mods.look
@@ -417,6 +442,11 @@ class Sim(
     val z: Ground
     val v: Airspace
     val w: Traffic
+    val u: Operations
+    /** Девятая версия: рабочие места набором, небо и выход из зоны. */
+    val k: Zone
+    /** Запись команд: по ней смену можно продолжить после выхода. */
+    val ink = Replay(this)
     /** Борт ушёл за край карты после взлёта. */
     var onGone: ((Plane) -> Unit)? = null
 
@@ -500,6 +530,8 @@ class Sim(
         z = Ground(this, setup)
         v = Airspace(this, setup)
         w = Traffic(this, setup)
+        u = Operations(this, setup)
+        k = Zone(this, setup)
         rep.calm = setup.calm
         if (setup.quiet) brief.clear()
     }
@@ -542,10 +574,18 @@ class Sim(
     }
 
     /** Команда идёт в эфир сразу или ждёт, пока частота освободится. */
+    /** Сколько звучит фраза в сжатом времени игры. */
+    private fun said(t: String) = min(1.9, 0.35 + t.length * 0.03) * (1 - 0.1 * mods.speech)
+
     internal fun radio(f: () -> Unit): Boolean {
+        // Соседнее рабочее место говорит на своей частоте.
+        if (aside) {
+            f()
+            return true
+        }
         @Suppress("SENSELESS_COMPARISON") if (v != null && v.lostCall()) return false
         if (has(Rule.FREQ) && time < airUntil) {
-            if (airQueue.size >= 3) {
+            if (airQueue.size >= 5) {
                 say(Who.INFO, "", "Эфир забит, команда не прошла.")
                 return false
             }
@@ -565,26 +605,40 @@ class Sim(
         pre: String = "",
         ok: () -> Unit,
     ) {
+        if (!u.mine(a)) {
+            ok()
+            return
+        }
         atc(a, pre + text)
-        talk(if (pre.isEmpty()) 0.5 else 0.8)
+        // Новая команда отменяет разбор прежнего ответа. Экипаж отвечает, когда вы договорили.
+        for (b in readbacks) if (b.plane === a) b.closed = true
+        val d = said("${a.call}, $pre$text")
+        talk(d)
         // Похожий позывной: отвечает не тот, кому сказали.
         val tw = if (has(Rule.READBACK)) plane(a.twin) else null
         if (tw != null && tw.st != St.DONE && rnd.nextDouble() < 0.4) {
             var fixed = false
-            a.pauseUntil = max(a.pauseUntil, time + 7.6)
-            after(0.5) {
+            a.pauseUntil = max(a.pauseUntil, time + d + 7.6)
+            after(d) {
                 pilot(tw, "$back, ${tw.call}.")
-                talk(0.5)
+                talk(0.8)
             }
             readbacks +=
-                Readback(a, tr(a, text), tr(a, "$back, ${tw.code}"), true, time + 7.0) {
+                Readback(
+                    a,
+                    tr(a, text),
+                    tr(a, "$back, ${tw.code}"),
+                    true,
+                    time + d + 7.0,
+                    time + d,
+                ) {
                     if (!fixed) {
                         fixed = true
                         a.pauseUntil = 0.0
                         ok()
                     }
                 }
-            after(7.4) {
+            after(d + 7.4) {
                 if (!fixed) {
                     fixed = true
                     if (a.ask == Ask.NONE) again(a)
@@ -602,14 +656,19 @@ class Sim(
                     else if (a.cap?.trait == 'e') 0.24
                     else if (a.cap?.trait == 'c') 0.03 else 0.13) * (1 - 0.2 * mods.speech)
         val heard = if (err) bad!!.first else back
-        if (err) bad!!.second() else ok()
+        // Ошибочный ответ сразу ничего не меняет: борт едет как сказано, пока его ещё можно
+        // поправить.
+        ok()
+        // В ответе хватает номера: кто говорит, уже ясно. Полный позывной нужен, когда рядом
+        // похожий.
+        val me = if (a.twin != null) a.call else "${a.num}"
         if (!has(Rule.READBACK)) {
-            pilot(a, "$heard, ${a.call}.")
+            pilot(a, "$heard, $me.")
             return
         }
-        after(0.5) {
-            pilot(a, "$heard, ${a.call}.")
-            talk(0.5)
+        after(d) {
+            pilot(a, "$heard, $me.")
+            talk(0.7)
         }
         readbacks +=
             Readback(
@@ -617,7 +676,9 @@ class Sim(
                 tr(a, text),
                 tr(a, heard),
                 err,
-                time + (if (setup.tired) 5.6 else 7.0) + 0.6 * mods.memory,
+                time + d + (if (setup.tired) 6.0 else 8.0) + 0.6 * mods.memory,
+                time + d,
+                bad?.second?.takeIf { err },
             ) {
                 ok()
             }
@@ -663,7 +724,7 @@ class Sim(
     }
 
     val freshReadbacks
-        get() = readbacks.filter { !it.closed && time < it.until }
+        get() = readbacks.filter { !it.closed && time < it.until && time >= it.at }
 
     // ---------- Запись нарушений ----------
     fun clip(title: String, lesson: String, vararg who: Int) {
@@ -741,9 +802,29 @@ class Sim(
 
     fun plane(id: Int?) = planes.firstOrNull { it.id == id }
 
-    private fun atc(a: Plane, s: String) = say(Who.ATC, airport.call, tr(a, "${a.call}, $s"))
+    /** Командует не игрок, а коллега с другого места. */
+    private var aside = false
 
-    internal fun pilot(a: Plane, s: String) = say(Who.PILOT, a.call, tr(a, s))
+    internal fun <T> colleague(f: () -> T): T {
+        val o = aside
+        aside = setup.seats != Seat.ALL
+        try {
+            return f()
+        } finally {
+            aside = o
+        }
+    }
+
+    private fun heard(a: Plane): Boolean {
+        @Suppress("SENSELESS_COMPARISON")
+        return u == null || u.mine(a)
+    }
+
+    private fun atc(a: Plane, s: String) =
+        if (!heard(a)) Unit else say(Who.ATC, airport.call, tr(a, "${a.call}, $s"))
+
+    internal fun pilot(a: Plane, s: String) =
+        if (!heard(a)) Unit else say(Who.PILOT, a.call, tr(a, s))
 
     internal fun ask(a: Plane, k: Ask) {
         if (a.ask != k) {
@@ -830,21 +911,44 @@ class Sim(
     }
 
     fun spawn(ok: (AcType) -> Boolean = { true }): Plane {
-        return arrive(make(ok))
+        return arrive(make(ok), true)
     }
 
-    private fun arrive(a: Plane): Plane {
+    private fun arrive(a: Plane, way: Boolean = false): Plane {
         a.eta = sight
         a.fld = field
         a.rw = field.landing
-        behind(a)
+        val air = way && k.routes && a.type.sprite != "ga"
+        if (air) k.enter(a) else behind(a)
         if (a.type.sprite == "ga") a.rate = 0.8
         planes += a
         placeFinal(a)
-        pilot(a, "${airport.call}, ${a.call}, на прямой, полоса ${rwLand.id}${v.hello(a)}.")
+        val f = w.flagged(a)
+        if (air) {
+            pilot(
+                a,
+                if (f != null && f.rank >= 4)
+                    "${f.req}, ${a.call}, ${k.doors[a.door].name}, прошу немедленную посадку."
+                else
+                    "${a.call}, прошёл ${k.doors[a.door].name}, " +
+                        (f?.takeIf { it.rank > 1 }?.req ?: "прошу заход") +
+                        ".",
+            )
+            ask(a, Ask.AIRWAY)
+            y.greet(a)
+            w.came(a)
+            u.came(a)
+            return a
+        }
+        pilot(
+            a,
+            if (f != null && f.rank >= 4) "${f.req}, ${a.call}, прошу немедленную посадку."
+            else "${a.call}, на прямой${v.hello(a)}, " + (f?.req ?: "к посадке готов") + ".",
+        )
         ask(a, Ask.LAND)
         y.greet(a)
         w.came(a)
+        u.came(a)
         return a
     }
 
@@ -916,9 +1020,10 @@ class Sim(
         a.rw = field.landing
         planes += a
         placeFinal(a)
-        pilot(a, "${airport.call}, ${a.call}, на прямой, полоса ${rwLand.id}${v.hello(a)}.")
+        pilot(a, "${a.call}, на прямой${v.hello(a)}, к посадке готов.")
         ask(a, Ask.LAND)
         y.greet(a)
+        u.came(a)
         return a
     }
 
@@ -1016,6 +1121,7 @@ class Sim(
 
     fun options(a: Plane): List<Stand> {
         if (a.ask == Ask.MOVE) return stands.filter { fits(a, it) && free(it) }
+        if (u.post == 2 && (a.ask != Ask.STAND || !aside)) return emptyList()
         if (a.st != St.FINAL && a.st != St.ROLLOUT && (a.st != St.TAXI_IN || a.stand != null))
             return emptyList()
         val all = squeeze(a, stands.filter { fits(a, it) && (free(it) || it === a.stand) })
@@ -1099,11 +1205,15 @@ class Sim(
             order(
                 a,
                 if (by.isEmpty()) "стоянка ${s.id}" else "рулите ${by}стоянка ${s.id}",
-                if (by.isEmpty()) "Стоянка ${s.id}" else "Рулю ${by}стоянка ${s.id}",
+                "Стоянка ${s.id}",
                 other?.let { o ->
-                    (if (by.isEmpty()) "Стоянка ${o.id}" else "Рулю ${by}стоянка ${o.id}") to
+                    "Стоянка ${o.id}" to
                         {
-                            to(o)
+                            if (
+                                (a.st == St.FINAL || a.st == St.ROLLOUT || a.st == St.TAXI_IN) &&
+                                    o in options(a)
+                            )
+                                to(o)
                         }
                 },
             ) {
@@ -1126,6 +1236,7 @@ class Sim(
      */
     fun act(a: Plane): Boolean {
         if (over || a.ask == Ask.NONE) return false
+        if (!aside && !u.mine(a)) return refuse(u.where(a))
         if (time < a.silentUntil) {
             say(Who.INFO, "", "${a.call} не отвечает.")
             return false
@@ -1147,7 +1258,7 @@ class Sim(
             a.pauseUntil = time + 8
             atc(
                 a,
-                if (k == Ask.PUSH) "выталкивание разрешаю" else "полоса ${rwDep.id}, разрешаю взлёт",
+                if (k == Ask.PUSH) "выталкивание разрешаю" else "взлёт разрешаю, ВПП ${rwDep.id}",
             )
             talk(0.8)
             pilot(
@@ -1196,7 +1307,7 @@ class Sim(
                         refuse(
                             "Перед ${a.code} садится ${it.code}. Второму посадку разрешают, когда первый прошёл торец."
                         )
-                    } ?: true
+                    } ?: u.shut(a)?.let { refuse("Посадку ${a.code} не разрешить: $it.") } ?: true
                 Ask.TAKEOFF -> {
                     val l =
                         planes
@@ -1247,6 +1358,15 @@ class Sim(
 
     private fun perform(a: Plane, k: Ask) {
         when (k) {
+            Ask.AIRWAY -> if (a.app) this.k.give(a, this.k.best(a)) else a.ask = Ask.NONE
+            Ask.CLEAR -> {
+                a.ask = Ask.NONE
+                u.clear(a)
+            }
+            Ask.PASS -> {
+                a.ask = Ask.NONE
+                u.pass(a)
+            }
             Ask.START -> {
                 a.ask = Ask.NONE
                 order(a, "запуск разрешаю", "Запускаемся", null) {
@@ -1258,12 +1378,12 @@ class Sim(
             Ask.TAXI -> {
                 a.ask = Ask.NONE
                 val by =
-                    v.via(a.legs.map { it.second }).let { if (it.isEmpty()) "" else "по $it, " }
+                    v.via(a.legs.map { it.second }).let { if (it.isEmpty()) "" else ", по $it" }
                 a.taxied = true
                 order(
                     a,
-                    "рулите ${by}до предварительного, полоса ${rwDep.id}",
-                    "Рулю ${by}до предварительного, полоса ${rwDep.id}",
+                    "предварительный разрешаю, ВПП ${rwDep.id}$by",
+                    "Предварительный, ВПП ${rwDep.id}",
                     null,
                 ) {}
             }
@@ -1271,8 +1391,8 @@ class Sim(
                 a.ask = Ask.NONE
                 order(
                     a,
-                    "работайте с Подходом, 119,4, до свидания",
-                    "Работаю с Подходом, 119,4, до свидания",
+                    "работайте с Подходом, ${u.freq.app}",
+                    "${u.freq.app}, до свидания",
                     null,
                 ) {
                     a.byeBy = -1.0
@@ -1294,18 +1414,16 @@ class Sim(
             Ask.MOVE -> bestStand(a)?.let { setStand(a, it) }
             Ask.LAND -> {
                 val id = a.rwy.id
-                val wrong =
-                    airport
-                        .build((variant + 1) % airport.variants)
-                        .let { it.runways[it.landing].id }
-                        .takeIf { it != id && a.eta > 9 }
+                // Перепутать можно только другую полосу. Где полоса одна, такой ошибки не бывает.
+                val wrong = a.fld.runways.firstOrNull { it.id != id }?.id?.takeIf { a.eta > 9 }
                 a.ask = Ask.NONE
                 order(
                     a,
-                    "полоса $id, посадку разрешаю",
-                    "Полоса $id, посадка разрешена",
+                    "ВПП $id, посадку разрешаю" + (a.flag?.help?.let { ", $it" } ?: ""),
+                    if (a.fld.runways.size > 1) "ВПП $id, посадка разрешена"
+                    else "Посадка разрешена",
                     wrong?.let { w ->
-                        "Полоса $w, посадка разрешена" to
+                        "ВПП $w, посадка разрешена" to
                             {
                                 a.cleared = true
                                 a.badRw = true
@@ -1325,17 +1443,14 @@ class Sim(
                     rep.mood -= 12
                     note("${a.call} ушёл без пересадочных пассажиров.", -2)
                 }
-                order(a, "выталкивание разрешаю", "Выталкиваемся", null) { push(a) }
+                if (u.full && a.size != Size.H)
+                    order(a, "выталкивание и запуск разрешаю", "Выталкиваемся", null) { push(a) }
+                else order(a, "выталкивание разрешаю", "Выталкиваемся", null) { push(a) }
             }
             Ask.CROSS -> {
                 val r = a.rwy
                 a.ask = Ask.NONE
-                order(
-                    a,
-                    "пересекайте полосу ${r.id}, доложите освобождение",
-                    "Пересекаю полосу ${r.id}, доложу",
-                    null,
-                ) {
+                order(a, "пересекайте ВПП ${r.id}", "Пересекаю ВПП ${r.id}", null) {
                     if (a.stops.isNotEmpty()) a.stops.removeAt(0)
                     a.crossing = r
                     a.held = true
@@ -1345,9 +1460,18 @@ class Sim(
             Ask.TAKEOFF -> {
                 val r = if (a.st == St.LINEUP) a.rwy else rwDep
                 a.ask = Ask.NONE
-                order(a, "полоса ${r.id}, разрешаю взлёт", "Полоса ${r.id}, взлетаю", null, v.pre) {
-                    roll(a)
-                }
+                if (a.st == St.LINEUP)
+                    order(a, "взлёт разрешаю, ВПП ${r.id}", "Взлетаю", null, v.pre) { roll(a) }
+                else
+                    order(
+                        a,
+                        "исполнительный, взлёт разрешаю, ВПП ${r.id}",
+                        "Взлетаю",
+                        null,
+                        v.pre,
+                    ) {
+                        roll(a)
+                    }
             }
             Ask.STUCK -> {
                 a.ask = Ask.NONE
@@ -1395,10 +1519,58 @@ class Sim(
         if (windTurned && !windDone && time > windAt + 25 && v.tailBad(a, a.rwy)) tailwind(a)
         plan.remove(a.id)
         x.onRoll(a)
+        u.roll(a)
+        oldSize = lastSize
+        oldDep = lastDep
         a.st = St.TAKEOFF
         a.landAt = time
         lastSize = a.size
         lastDep = time + 5
+    }
+
+    private var oldSize: Size? = null
+    private var oldDep = -99.0
+
+    /** Взлёт не состоялся: следа за ним нет. */
+    internal fun unroll() {
+        lastSize = oldSize
+        lastDep = oldDep
+    }
+
+    internal fun lineAt(a: Plane) = lineOf(a)
+
+    /** После прерванного взлёта с отказом борт сходит с полосы и едет на стоянку. */
+    internal fun offRunway(a: Plane, run: Double): Boolean {
+        val e =
+            a.fld.exits
+                .filter {
+                    it.rw == a.rw &&
+                        it.s > run + 16 &&
+                        stands.any { q -> field.route(it.hold, q.lane) != null }
+                }
+                .minByOrNull { it.s } ?: return false
+        if (a.fld !== field) return false
+        a.st = St.ROLLOUT
+        a.s = run
+        a.spd = 0.0
+        a.exit = e
+        a.stand = null
+        a.want = null
+        a.gnd = false
+        a.nodes = emptyList()
+        a.mid = null
+        a.after = null
+        a.ask = Ask.NONE
+        a.routed = false
+        a.city = ""
+        a.taxied = false
+        a.touch = -1.0
+        a.slotTo = 0.0
+        a.byeBy = 0.0
+        a.once -= "bye"
+        a.once += "sick"
+        plan.remove(a.id)
+        return true
     }
 
     private fun toRunway(a: Plane) {
@@ -1453,12 +1625,11 @@ class Sim(
             a.ask = Ask.NONE
             order(
                 a,
-                "полоса $id, занимайте исполнительный и ждите",
-                "Полоса $id, занимаю исполнительный, жду",
-                "Полоса $id, занимаю исполнительный, взлёт разрешён" to
+                "ВПП $id, занимайте исполнительный и ждите",
+                "Занимаю исполнительный, жду",
+                "Занимаю исполнительный, взлёт разрешён" to
                     {
-                        enter(a)
-                        a.autoGo = true
+                        if (a.st == St.LINEUP) a.autoGo = true
                     },
             ) {
                 if (a.st == St.TAXI_OUT) enter(a)
@@ -1604,6 +1775,14 @@ class Sim(
                 if (!(a.cleared && a.eta < 9)) {
                     a.fld = field
                     a.rw = field.landing
+                    if (a.app) {
+                        a.eta =
+                            if (a.leg < 0) this.k.long(a.door, 0, a.rwy) + 5
+                            else this.k.long(a.door, a.leg, a.rwy)
+                        placeFinal(a)
+                        continue
+                    }
+                    a.door = -1
                     a.eta = max(sight, a.eta) + 6 + space * k++
                     behind(a)
                     a.cleared = false
@@ -1667,6 +1846,8 @@ class Sim(
         if (a.st != St.FINAL) return
         z.around(a, why)
         a.want = null
+        a.app = false
+        a.door = -1
         if (!setup.calm) rep.goAround++
         y.feel(a, -1)
         a.arounds++
@@ -1839,6 +2020,7 @@ class Sim(
         plan.remove(a.id)
         a.stand = s
         a.st = St.TAXI_IN
+        a.gnd = true
         a.exit = a.exit ?: field.exits.first()
         a.after = null
         a.slotTo = 0.0
@@ -1935,6 +2117,7 @@ class Sim(
         val nxt =
             field.edges.first { it.a == s.lane }.let { (it.b - it.a) * (1 / (it.b - it.a).len()) }
         a.st = St.PUSH
+        a.gnd = true
         setPath(a, listOf(s.p, s.lane, s.lane - nxt * 20.0))
         a.back = true
     }
@@ -1982,16 +2165,21 @@ class Sim(
                 ?: path(both, s.lane, field.hold)!!
         a.nodes = emptyList()
         follow(a, r, listOf(a.p), null)
-        if (has(Rule.START)) {
+        if (has(Rule.START) && !(u.full && a.size != Size.H)) {
             ask(a, Ask.START)
             pilot(a, "${a.call}, прошу запуск.")
-        } else if (has(Rule.TAXI)) taxi(a)
+        } else if (has(Rule.TAXI)) {
+            if (u.full) {
+                a.pauseUntil = time + 2.5
+                after(2.6) { taxi(a) }
+            } else taxi(a)
+        }
     }
 
     private fun taxi(a: Plane) {
         if (a.st == St.TAXI_OUT && a.ask == Ask.NONE && !a.taxied && !a.hang) {
             ask(a, Ask.TAXI)
-            pilot(a, "${a.call}, прошу руление.")
+            pilot(a, "${a.call}, прошу предварительный.")
         }
     }
 
@@ -2013,6 +2201,7 @@ class Sim(
                 .first { path(g, it, st.lane) != null }
         a.fld = field
         a.st = St.TAXI_IN
+        a.gnd = true
         a.stand = st
         a.exit = field.exits.first()
         a.once += "ferry"
@@ -2036,6 +2225,7 @@ class Sim(
     fun step(dt: Double) {
         if (over || dialog != null) return
         time += dt
+        ink.steps++
         if (time >= nextArr && time < length - 14) {
             if (
                 planes.count { it.st == St.FINAL || it.st == St.HOLD || it.st == St.AWAY } < 6 &&
@@ -2063,6 +2253,7 @@ class Sim(
         if (airQueue.isNotEmpty() && time >= airUntil) airQueue.removeAt(0)()
         for (b in readbacks) if (!b.closed && time >= b.until) {
             b.closed = true
+            b.bad?.invoke()
             if (b.wrong) {
                 rep.missed++
                 note(
@@ -2082,7 +2273,7 @@ class Sim(
                 say(
                     Who.INFO,
                     "",
-                    "Метео: через 20 секунд ветер развернётся. Готовьте полосу $newRunway.",
+                    "Метео: через 20 секунд ветер развернётся и усилится. Готовьте полосу $newRunway.",
                 )
                 newAlert++
             }
@@ -2092,6 +2283,9 @@ class Sim(
         z.step(dt)
         v.step(dt)
         w.step(dt)
+        u.step(dt)
+        k.step(dt)
+        if (over) return
         for (a in planes.toList()) move(a, dt)
         if (setup.endless && (rep.danger + rep.serious > 1 || w.slips >= 3)) {
             rep.expected = max(1, rep.handled)
@@ -2139,13 +2333,17 @@ class Sim(
     private fun move(a: Plane, dt: Double) {
         when (a.st) {
             St.FINAL -> {
-                a.eta -= dt * a.rate * (if (time < a.slowTo && a.eta > 7) 0.62 else 1.0)
+                a.eta -=
+                    dt *
+                        a.rate *
+                        (if (time < a.slowTo && a.eta > 7) 0.62 else 1.0) *
+                        (if (time < a.loop) 0.0 else 1.0)
                 placeFinal(a)
                 (x.noLanding(a) ?: y.noLanding(a) ?: v.noLanding(a))?.let {
                     around(a, it)
                     return
                 }
-                if (mods.autoStand && a.stand == null && a.eta < 18)
+                if (mods.autoStand && u.post != 2 && a.stand == null && a.eta < 18)
                     bestStand(a)?.let { a.stand = it }
                 if (a.eta < (if (a.cont) 0.9 else 2.2) && !a.cleared) {
                     around(a, "нет разрешения")
@@ -2224,6 +2422,7 @@ class Sim(
                     a.exit = null
                     v.landed(a)
                     w.landed(a)
+                    u.landed(a)
                     if (windTurned && time > windAt + 25 && !windDone && v.tailBad(a, a.rwy))
                         tailwind(a)
                 }
@@ -2254,10 +2453,7 @@ class Sim(
                 if (w != null && a.wantOk && w.s > a.s + 14) a.exit = w
                 else if (w != null) {
                     if (!a.wantOk)
-                        pilot(
-                            a,
-                            "Не успеваем на съезд ${z.name(a, w)}, ${a.call}, идём до следующего.",
-                        )
+                        pilot(a, "Не успеваем на ${z.name(a, w)}, ${a.call}, идём до следующей.")
                     a.want = null
                     if (!a.wantOk)
                         a.exit =
@@ -2295,6 +2491,18 @@ class Sim(
                     }
                 val e = a.exit!!
                 val left = e.s - a.s
+                // Рулёжку называем сами, если её не назначили заранее и эфир свободен.
+                if (
+                    a.want == null &&
+                        left < 105 &&
+                        a.once.add("gate") &&
+                        airQueue.isEmpty() &&
+                        !a.once.contains("sick") &&
+                        !a.mute
+                ) {
+                    atc(a, "освобождение по ${z.name(a, e)} разрешаю")
+                    talk(0.8)
+                }
                 val block =
                     planes.any { it !== a && it.st == St.TAXI_IN && (it.p - e.hold).len() < 30 }
                 val target =
@@ -2311,13 +2519,20 @@ class Sim(
                 if (a.s >= e.s - 15) {
                     val sp = a.spd
                     a.st = St.TAXI_IN
-                    rep.landed++
+                    if (!a.once.remove("sick")) rep.landed++
                     a.nodes = emptyList()
                     setPath(a, listOf(a.p, r.at(e.s), e.hold))
                     a.spd = min(sp, 30 / mods.roll)
-                    if (a.stand == null && mods.autoStand) a.stand = bestStand(a)
-                    pilot(a, "Полосу освобождаю, ${a.call}.")
+                    if (a.stand == null && mods.autoStand && u.post != 2) a.stand = bestStand(a)
+                    pilot(a, "По ${z.name(a, e)}, ${a.num}.")
                     v.vacated(a)
+                    if (u.post == 1) {
+                        a.gnd = true
+                        after(1.2) {
+                            if (a.st == St.TAXI_IN)
+                                pilot(a, "${airport.ground}, ${a.call}, полосу освободил.")
+                        }
+                    } else if (u.post == 2) ask(a, Ask.PASS)
                     if (a.later)
                         a.stand?.let { q ->
                             a.later = false
@@ -2331,10 +2546,19 @@ class Sim(
                     // Доехал, но не до стоянки: либо ждёт её у полосы, либо маршрут сменили на
                     // ходу.
                     val st = a.stand
-                    if (st == null) ask(a, Ask.STAND)
-                    else if ((a.p - st.p).len() > 4) goIn(a)
+                    if (st == null) {
+                        if (u.post == 2 && !a.gnd) {
+                            if (time >= a.pauseUntil) ask(a, Ask.PASS)
+                        } else if (time >= a.pauseUntil) ask(a, Ask.STAND)
+                    } else if ((a.p - st.p).len() > 4) goIn(a)
                     else {
                         a.st = St.STAND
+                        a.gnd = true
+                        a.routed = false
+                        a.city = ""
+                        a.taxied = false
+                        a.once -= "aborted"
+                        u.parked(a)
                         a.spd = 0.0
                         a.hdg = a.stand!!.nose
                         a.p = a.stand!!.p
@@ -2372,7 +2596,18 @@ class Sim(
                 }
             }
             St.STAND ->
-                if (time >= a.doneAt && !(tutorial && a.once.contains("stay"))) {
+                if (
+                    u.full &&
+                        !a.routed &&
+                        !a.hang &&
+                        !a.ferry &&
+                        !a.airline.code.startsWith("РА") &&
+                        time >= a.doneAt - 12
+                ) {
+                    if (a.ask == Ask.NONE && time >= a.iceUntil && time >= a.pauseUntil && time > 1)
+                        u.request(a)
+                    if (mods.autoPush && time - a.askAt > 2 && a.ask == Ask.CLEAR) act(a)
+                } else if (time >= a.doneAt && !(tutorial && a.once.contains("stay"))) {
                     if (a.ask == Ask.NONE && time >= a.iceUntil && time >= a.pauseUntil) {
                         if (a.hang) {
                             ask(a, Ask.HANGAR)
@@ -2430,7 +2665,7 @@ class Sim(
                         }
                         pilot(
                             a,
-                            "${a.call}, стоянка ${a.stand!!.id}, готов, прошу выталкивание." +
+                            "${a.call}, ${if (u.full) "" else "стоянка ${a.stand!!.id}, "}готов к выталкиванию${if (u.full && a.size != Size.H) " и запуску" else ""}." +
                                 if (a.slotTo > 0) " У нас слот." else "",
                         )
                     }
@@ -2477,8 +2712,19 @@ class Sim(
                             a.mid?.let { (a.p - it.hold).len() < 3 } == true ||
                             (a.p - V(World.midHold, field.hold.y)).len() < 3)
                 ) {
-                    ask(a, Ask.TAKEOFF)
-                    pilot(a, "${a.call}, на предварительном, к взлёту готов.")
+                    if (u.post == 1 && a.gnd) {
+                        if (a.ask != Ask.PASS) {
+                            ask(a, Ask.PASS)
+                            pilot(a, "${a.call}, на предварительном.")
+                        }
+                    } else {
+                        a.gnd = false
+                        ask(a, Ask.TAKEOFF)
+                        pilot(
+                            a,
+                            "${if (u.post == 2) airport.call + ", " else ""}${a.call}, полностью готов к взлёту.",
+                        )
+                    }
                 }
                 a.after?.let { id ->
                     val l = plane(id)
@@ -2519,7 +2765,7 @@ class Sim(
                         )
                         a.ask = Ask.NONE
                         roll(a)
-                    } else if (a.ask != Ask.TAKEOFF) ask(a, Ask.TAKEOFF)
+                    } else if (a.ask != Ask.TAKEOFF && time >= a.pauseUntil) ask(a, Ask.TAKEOFF)
                 }
             }
             St.TAKEOFF -> {
@@ -2530,7 +2776,8 @@ class Sim(
                     a.spd = min(24.0, a.spd + 16 * dt)
                     a.s += a.spd * dt
                     place(a)
-                } else {
+                } else if (a.halt) u.halting(a, dt)
+                else {
                     x.onRun(a)
                     if (dialog != null || a.st != St.TAKEOFF) return
                     a.spd += 25 * dt
@@ -2538,7 +2785,7 @@ class Sim(
                     a.hdg = r.hdg
                     val run = a.s - lead
                     a.p = r.at(base + run)
-                    val rot = r.len * if (a.size == Size.H) 0.66 else 0.52
+                    val rot = r.len * (if (a.size == Size.H) 0.66 else 0.52) * v.roll(r)
                     a.lift = ((run - rot) / 260).coerceIn(0.0, 1.0)
                     if (
                         a.p.y < -60 || a.p.y > field.h + 60 || a.p.x < -60 || a.p.x > field.w + 60
@@ -2563,7 +2810,8 @@ class Sim(
                         a.st = St.DONE
                         onGone?.invoke(a)
                         rep.departed++
-                        if (onGone == null) v.gone(a)
+                        k.left(a)
+                        if (!u.gone(a) && onGone == null) v.gone(a)
                         if (a.arounds == 0) y.feel(a, 1)
                         if (a.trouble != null) a.trouble = null
                     } else if (
@@ -2852,6 +3100,8 @@ class Sim(
     /** Прерванный взлёт: по полосе назад, к месту ожидания. */
     internal fun abort(a: Plane) {
         a.st = St.TAXI_OUT
+        a.gnd = false
+        a.halt = false
         a.spd = 0.0
         a.nodes = emptyList()
         a.lift = 0.0

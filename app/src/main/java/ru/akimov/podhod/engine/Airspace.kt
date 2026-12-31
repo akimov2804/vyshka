@@ -23,23 +23,46 @@ class Airspace(private val s: Sim, private val set: Setup) {
     private val limits = s.has(Rule.WINDLIM) && live
     /** Смена с сильным боковым: бывает не всегда. */
     val strong = limits && (set.blow || chance(0.4))
+    // Сильный боковой ставим с той стороны, где он не станет попутным для полосы вылета.
     private val turn =
-        if ((s.has(Rule.ATIS) || limits) && live)
-            (if (chance(0.5)) 1 else -1) *
+        if (live)
+            (if (strong && num(s.rwDep) != num(s.rwLand))
+                (if ((num(s.rwDep) - num(s.rwLand) + 540) % 360 - 180 > 0) 1 else -1)
+            else if (chance(0.5)) 1 else -1) *
                 (if (strong) s.rnd.nextInt(55, 81) else s.rnd.nextInt(5, 36))
         else 0
+    private val spin = if (chance(0.5)) 1 else -1
+    /** Каким ветер станет после разворота: слабым он полосу не закроет. */
+    private val later = max(6.8, s.wind + 1.0)
+    /** 0 — ещё не поворачивал, 1 — развернулся совсем. Идёт полминуты, посередине почти штиль. */
+    val swing: Double
+        get() = if (s.windAt > 1e9) 0.0 else ((time - s.windAt + 20) / 30).coerceIn(0.0, 1.0)
+
+    private val exact
+        get() = dir0 + spin * 180.0 * swing
 
     private fun num(r: Runway) = r.id.filter { it.isDigit() }.toInt() * 10
 
-    private val dir0 = num(s.rwLand) + turn
+    /**
+     * Полосы смотрят в разные стороны, как в Сочи: ветер посередине, иначе на одну из них он всегда
+     * попутный.
+     */
+    private val apart =
+        ((num(s.rwDep) - num(s.rwLand) + 540) % 360 - 180).let {
+            if (abs(it) > 60 && !strong) it / 2 else null
+        }
+    private val dir0 = num(s.rwLand) + (apart ?: turn)
     /** Откуда дует, в градусах. */
     val dir: Int
-        get() = ((((dir0 + if (s.windTurned) 180 else 0) / 10.0).roundToInt() * 10 + 719) % 360) + 1
+        get() = (((exact / 10.0).roundToInt() * 10 + 3599) % 360) + 1
 
     val speed: Double
-        get() =
-            if (strong) 7.5 + 4.2 * sin(time / 15 + turn)
-            else max(1.0, s.wind + (if (limits) sin(time / 19) else 0.0))
+        get() {
+            val q =
+                if (strong) 7.5 + 4.2 * sin(time / 15 + turn)
+                else max(1.0, s.wind + (if (limits) sin(time / 19) else 0.0))
+            return max(0.5, (q + (max(q, later) - q) * swing) * (1 - 0.7 * sin(PI * swing)))
+        }
 
     private fun word(n: Int) =
         if (n % 100 in 11..14) "метров"
@@ -58,13 +81,29 @@ class Airspace(private val s: Sim, private val set: Setup) {
 
     /** Что добавляется перед разрешением на посадку и взлёт. */
     val pre: String
-        get() = if (s.has(Rule.ATIS) && live) "$wind, " else ""
+        get() =
+            if (s.has(Rule.ATIS) && live && speed >= 6)
+                "ветер ${(dir / 10.0).roundToInt() * 10}, ${speed.roundToInt()}, "
+            else ""
 
-    private fun part(r: Runway) = Math.toRadians((dir - num(r)).toDouble())
+    private fun part(r: Runway) = Math.toRadians(exact - num(r))
 
     fun cross(r: Runway) = abs(sin(part(r))) * speed
 
     fun tail(r: Runway) = max(0.0, -cos(part(r)) * speed)
+
+    /** Встречный — больше нуля, попутный — меньше. */
+    fun head(r: Runway) = cos(part(r)) * speed
+
+    /** Разбег и пробег: встречный ветер укорачивает, попутный удлиняет. */
+    fun roll(r: Runway) =
+        if (!live) 1.0 else (1 - head(r) * (if (head(r) > 0) 0.012 else 0.03)).coerceIn(0.84, 1.2)
+
+    /** Откуда дует относительно посадочного курса: 0 — прямо навстречу. */
+    val angle: Float
+        get() = (((exact - num(s.rwLand)) % 360 + 540) % 360 - 180).toFloat()
+
+    fun against(a: Plane, r: Runway) = live && a.trouble == null && tail(r) > tailMax(a)
 
     fun crossMax(a: Plane) =
         if (a.type.sprite == "ga") 7.0
@@ -81,7 +120,7 @@ class Airspace(private val s: Sim, private val set: Setup) {
     fun gusty(a: Plane, r: Runway) = limits && cross(r) > crossMax(a)
 
     /** Слабый попутный в пределах самолёта — не ошибка. */
-    fun tailBad(a: Plane, r: Runway) = !limits || tail(r) > tailMax(a)
+    fun tailBad(a: Plane, r: Runway) = tail(r) > tailMax(a)
 
     // ---------- АТИС ----------
     var letter = 'C'
@@ -93,13 +132,13 @@ class Airspace(private val s: Sim, private val set: Setup) {
     private var staleAt = -1.0
     private var scolded = false
     val atis
-        get() = s.has(Rule.ATIS) && live
+        get() = s.has(Rule.ATIS) && live && !set.tower
 
     internal fun hello(a: Plane): String {
         if (!atis) return ""
         val old = time > 20 && a.trouble == null && chance(0.16)
         a.atis = if (old) letter - 1 else letter
-        return ", информация ${a.atis}"
+        return if (old) ", информация ${a.atis}" else ""
     }
 
     private fun tape() {
@@ -186,7 +225,7 @@ class Airspace(private val s: Sim, private val set: Setup) {
                 s.talk(0.9)
                 s.after(2.4) {
                     if (chance(0.72)) {
-                        s.say(Who.PILOT, "Подход", "Вышка, принял, увеличиваю интервал")
+                        s.say(Who.PILOT, "Подход", "${s.airport.role}, принял, увеличиваю интервал")
                         s.calmFlow(14.0)
                         for (p in s.planes) if (
                             p.st == St.FINAL &&
@@ -196,7 +235,8 @@ class Airspace(private val s: Sim, private val set: Setup) {
                                 p.fuel == 0.0
                         )
                             p.slowTo = time + 16
-                    } else s.say(Who.PILOT, "Подход", "Вышка, не могу, за ними ещё двое")
+                    } else
+                        s.say(Who.PILOT, "Подход", "${s.airport.role}, не могу, за ними ещё двое")
                 }
             }
         }
@@ -338,11 +378,15 @@ class Airspace(private val s: Sim, private val set: Setup) {
     private fun answer() {
         val a = guard ?: return
         guard = null
-        s.say(Who.ATC, s.airport.call, "${a.call}, слышу вас на 121,5, работайте с Вышкой, 118,1")
+        s.say(
+            Who.ATC,
+            s.airport.call,
+            "${a.call}, слышу вас на 121,5, работайте на ${s.u.freq.tower}",
+        )
         s.talk(0.8)
         s.after(1.6) {
             a.silentUntil = 0.0
-            s.pilot(a, "Перешёл на 118,1, ${a.call}, на прямой.")
+            s.pilot(a, "Перешёл на ${s.u.freq.tower}, ${a.call}, на прямой.")
             s.rep.bonus += 2
         }
     }
@@ -367,7 +411,9 @@ class Airspace(private val s: Sim, private val set: Setup) {
 
     // ---------- Осмотр полосы ----------
     private var due =
-        if (s.has(Rule.INSPECT) && live && !set.calm && !set.endless && s.length > 150)
+        if (
+            s.has(Rule.INSPECT) && live && !set.tower && !set.calm && !set.endless && s.length > 150
+        )
             s.length * s.rnd.nextDouble(0.55, 0.75)
         else 1e12
     private var checked = false
@@ -498,13 +544,17 @@ class Airspace(private val s: Sim, private val set: Setup) {
     fun noTakeoff(a: Plane): String? {
         val r = if (a.st == St.LINEUP) a.rwy else s.rwDep
         return if (sky) "Небо закрыто, ещё ${ceil(skyUntil - time).toInt()} с."
+        else if (against(a, r))
+            "Попутный ветер ${tail(r).roundToInt()} м/с, у ${a.code} предел ${tailMax(a).toInt()}." +
+                (if (s.windTurned && !s.windDone) " Смените полосу." else "")
         else if (gusty(a, r))
             "Боковой ветер ${cross(r).roundToInt()} м/с, у ${a.code} предел ${crossMax(a).toInt()}."
         else null
     }
 
     fun noLanding(a: Plane): String? =
-        if (a.eta < 3.5 && a.trouble == null && gusty(a, a.rwy)) "боковой ветер" else null
+        if (a.eta < 3.5 && a.trouble == null && gusty(a, a.rwy)) "боковой ветер"
+        else if (a.eta < 3.5 && against(a, a.rwy)) "попутный ветер" else null
 
     // ---------- Кнопки ----------
     fun acts(): List<Act> {
@@ -588,7 +638,11 @@ class Airspace(private val s: Sim, private val set: Setup) {
     }
 
     fun state(): String? =
-        if (deaf) "Радиостанция молчит"
+        if (live && s.windTurned && !s.windDone && tail(s.rwLand) > 5)
+            "Полоса ${s.rwLand.id} закрыта ветром: попутный ${tail(s.rwLand).roundToInt()} м/с"
+        else if (live && swing > 0 && swing < 1)
+            "Ветер поворачивает, сейчас ${speed.roundToInt()} м/с"
+        else if (deaf) "Радиостанция молчит"
         else if (sky) "Небо закрыто, ещё ${ceil(skyUntil - time).toInt()} с"
         else if (strong && cross(s.rwLand) > 7) "Боковой ветер ${cross(s.rwLand).roundToInt()} м/с"
         else null

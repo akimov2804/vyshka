@@ -168,9 +168,109 @@ object Captains {
 
 /** Эфир на английском для иностранных бортов. */
 object Eng {
-    val foreign = mapOf("АНТ" to "Anatolia", "ЛНГ" to "Lungan")
+    val foreign = mapOf("ТХИ" to "Turkish", "ЦСН" to "China Southern")
     private val dict =
         listOf(
+                "стоянка ([0-9A-ZА-Я]+), прошу разрешение, [А-Яа-я -]+" to
+                    "stand $1, request clearance",
+                "разрешение, [А-Яа-я -]+, ВПП ([0-9A-ZА-Я]+), ответчик ([0-9 ]+)" to
+                    "cleared to destination, runway $1, squawk $2",
+                "[А-Я][а-я -]+, ВПП ([0-9A-ZА-Я]+), ответчик ([0-9 ]+)" to
+                    "Cleared to destination, runway $1, squawk $2",
+                "попутный ветер" to "tailwind",
+                "боковой ветер" to "crosswind",
+                "гроза у торца" to "thunderstorm at the threshold",
+                "слабое сцепление" to "poor friction",
+                "полоса закрыта" to "runway closed",
+                "сдвиг ветра" to "windshear",
+                "Не успеем затормозить" to "Unable to slow down in time",
+                "возьмём следующую" to "taking the next one",
+                "топлива на один заход, просим без задержки" to "minimum fuel, request no delay",
+                "Повторите" to "Say again",
+                "прошёл ([А-Я]+)" to "over $1",
+                "прошу заход" to "request approach",
+                "короткий заход, ВПП ([0-9A-ZА-Я]+)" to "short approach, runway $1",
+                "средний заход, ВПП ([0-9A-ZА-Я]+)" to "standard approach, runway $1",
+                "длинный заход, ВПП ([0-9A-ZА-Я]+)" to "long approach, runway $1",
+                "Короткий заход" to "Short approach",
+                "Средний заход" to "Standard approach",
+                "Длинный заход" to "Long approach",
+                "выполните вираж" to "make a three sixty",
+                "Выполняю вираж" to "Making a three sixty",
+                "АРСЕН" to "Arsen",
+                "БУРЯК" to "Buryak",
+                "ВЕЛЕС" to "Veles",
+                "ДУБКИ" to "Dubki",
+                "прошу предварительный" to "ready for taxi",
+                "полностью готов к взлёту" to "ready for departure",
+                "Взлетаю" to "Cleared for takeoff",
+                "Посадка разрешена" to "Cleared to land",
+                "Занимаю исполнительный, жду" to "Lining up and waiting",
+                "Занимаю исполнительный, взлёт разрешён" to "Lining up, cleared for takeoff",
+                "пересекайте ВПП ([0-9A-ZА-Я]+)" to "cross runway $1",
+                "Пересекаю ВПП ([0-9A-ZА-Я]+)" to "Crossing runway $1",
+                "работайте с Подходом, ([0-9]+),([0-9]+)" to "contact Approach, $1 decimal $2",
+                "([0-9]+),([0-9]+), до свидания" to "$1 decimal $2, good bye",
+                "освобождайте без задержки" to "expedite vacating",
+                "Без задержки" to "Expediting",
+                "снова на прямой" to "on final again",
+                "на прямой" to "on final",
+                "стоянка ([0-9A-ZА-Я]+), готов к выталкиванию(?: и запуску)?" to
+                    "stand $1, ready for pushback",
+                "готов к выталкиванию(?: и запуску)?" to "ready for pushback",
+                "выталкивание и запуск разрешаю" to "pushback and start-up approved",
+                "Выталкивание и запуск разрешены" to "Pushing back and starting up",
+                "к рулению готов, прошу предварительный" to "ready for taxi",
+                "предварительный разрешаю, ВПП ([0-9A-ZА-Я]+), по ([A-Z0-9, ]+)" to
+                    "taxi to holding point, runway $1, via $2",
+                "Предварительный, ВПП ([0-9A-ZА-Я]+), по ([A-Z0-9, ]+)" to
+                    "Taxiing to holding point, runway $1, via $2",
+                "предварительный разрешаю, ВПП ([0-9A-ZА-Я]+)" to
+                    "taxi to holding point, runway $1",
+                "Предварительный, ВПП ([0-9A-ZА-Я]+)" to "Taxiing to holding point, runway $1",
+                "на предварительном, полностью готов к взлёту" to
+                    "holding short, ready for departure",
+                "исполнительный, взлёт разрешаю, ВПП ([0-9A-ZА-Я]+)" to
+                    "line up, runway $1, cleared for takeoff",
+                "Исполнительный, взлетаю, ВПП ([0-9A-ZА-Я]+)" to
+                    "Lining up, runway $1, cleared for takeoff",
+                "взлёт разрешаю, ВПП ([0-9A-ZА-Я]+)" to "runway $1, cleared for takeoff",
+                "Взлетаю, ВПП ([0-9A-ZА-Я]+)" to "Runway $1, cleared for takeoff",
+                "на прямой, ВПП ([0-9A-ZА-Я]+)" to "established on final, runway $1",
+                "буйный пассажир на борту" to "unruly passenger on board",
+                "к посадке готов" to "ready to land",
+                "больной на борту, прошу посадку без очереди" to
+                    "sick passenger on board, request priority landing",
+                "отказ двигателя, " to "engine failure, ",
+                "проблемы с шасси" to "landing gear problem",
+                "отказ гидросистемы" to "hydraulic failure",
+                "запах дыма в салоне" to "smoke smell in the cabin",
+                "прошу немедленную посадку" to "request immediate landing",
+                "МЭЙДЭЙ" to "MAYDAY",
+                "ПАН-ПАН" to "PAN-PAN",
+                "санитарный рейс, прошу посадку без очереди" to
+                    "medical flight, request priority landing",
+                "литерный рейс" to "state flight",
+                "пожарные у полосы" to "fire trucks at the runway",
+                "врач будет у трапа" to "doctor will meet you",
+                "реанимобиль на перроне" to "ambulance on the apron",
+                "полиция будет у трапа" to "police will meet you",
+                "стоянка ([0-9A-ZА-Я]+), готов, прошу буксировку(?: и запуск)?" to
+                    "stand $1, ready, request pushback",
+                "стоянка ([0-9A-ZА-Я]+), прошу разрешение, пункт назначения [А-Яа-я]+" to
+                    "stand $1, request clearance",
+                "буксировку и запуск разрешаю" to "pushback approved",
+                "отказ двигателя, возвращаемся" to "engine failure, returning",
+                "хлопок в двигателе, тяга падает" to "engine surge, losing thrust",
+                "пожара нет, освобождаем полосу" to "no fire, vacating runway",
+                "[Оо]свобождаем полосу. Показания в норме, повторим взлёт" to
+                    "vacating runway, engines normal, will try again",
+                "Прекращаю взлёт сам" to "Rejecting take-off",
+                "Принял, взлетаем, (.+), вернёмся" to "Copied, taking off, $1, will return",
+                "наблюдаю огонь слева, взлёт на ваше усмотрение" to
+                    "fire on the left engine, take-off at your discretion",
+                "перед полосой ([0-9A-ZА-Я]+), прошу пересечь" to
+                    "holding short of runway $1, request crossing",
                 "уточните, объявляете бедствие или срочность" to
                     "confirm, are you declaring emergency or urgency",
                 "у нас мало топлива" to "we are low on fuel",
@@ -186,15 +286,15 @@ object Eng {
                     "Negative, minimum fuel, not declaring emergency",
                 "Нет, состояние стабильное, нужен врач у трапа" to
                     "Negative, condition stable, request doctor at the stand",
-                "Полоса ([0-9A-ZА-Я]+), посадка разрешена" to "Runway $1, cleared to land",
-                "полоса ([0-9A-ZА-Я]+), посадку разрешаю" to "runway $1, cleared to land",
-                "Полоса ([0-9A-ZА-Я]+), взлетаю" to "Runway $1, cleared for takeoff",
-                "полоса ([0-9A-ZА-Я]+), разрешаю взлёт" to "runway $1, cleared for takeoff",
-                "Полоса ([0-9A-ZА-Я]+), занимаю исполнительный, взлёт разрешён" to
+                "(?:Полоса|ВПП) ([0-9A-ZА-Я]+), посадка разрешена" to "Runway $1, cleared to land",
+                "(?:полоса|ВПП) ([0-9A-ZА-Я]+), посадку разрешаю" to "runway $1, cleared to land",
+                "(?:Полоса|ВПП) ([0-9A-ZА-Я]+), взлетаю" to "Runway $1, cleared for takeoff",
+                "(?:полоса|ВПП) ([0-9A-ZА-Я]+), разрешаю взлёт" to "runway $1, cleared for takeoff",
+                "(?:Полоса|ВПП) ([0-9A-ZА-Я]+), занимаю исполнительный, взлёт разрешён" to
                     "Runway $1, lining up, cleared for takeoff",
-                "Полоса ([0-9A-ZА-Я]+), занимаю исполнительный, жду" to
+                "(?:Полоса|ВПП) ([0-9A-ZА-Я]+), занимаю исполнительный, жду" to
                     "Line up and wait, runway $1",
-                "полоса ([0-9A-ZА-Я]+), занимайте исполнительный и ждите" to
+                "(?:полоса|ВПП) ([0-9A-ZА-Я]+), занимайте исполнительный и ждите" to
                     "runway $1, line up and wait",
                 "Стоянка ([0-9A-ZА-Я]+)" to "Taxi to stand $1",
                 "стоянка ([0-9A-ZА-Я]+), готов, прошу выталкивание" to
@@ -204,37 +304,39 @@ object Eng {
                 "Выталкиваемся" to "Pushing back",
                 "буксировку разрешаю" to "towing approved",
                 "Буксируемся" to "Under tow",
-                "пересекайте полосу ([0-9A-ZА-Я]+), доложите освобождение" to
+                "пересекайте (?:полосу|ВПП) ([0-9A-ZА-Я]+), доложите освобождение" to
                     "cross runway $1, report vacated",
-                "Пересекаю полосу ([0-9A-ZА-Я]+), доложу" to "Crossing runway $1, wilco",
+                "Пересекаю (?:полосу|ВПП) ([0-9A-ZА-Я]+), доложу" to "Crossing runway $1, wilco",
                 "Полосу ([0-9A-ZА-Я]+) освободил" to "Runway $1 vacated",
-                "Казань-Вышка|Пулково-Вышка|[А-Яа-я]+-Вышка" to "Tower",
-                "на прямой, полоса ([0-9A-ZА-Я]+)" to "established on final, runway $1",
+                "[А-Яа-я]+-(?:Вышка|Старт)" to "Tower",
+                "на прямой, (?:полоса|ВПП) ([0-9A-ZА-Я]+)" to "established on final, runway $1",
                 "снова на прямой" to "on final again",
                 "на предварительном, к взлёту готов" to "holding short, ready for departure",
+                "на предварительном" to "holding short",
                 "Полосу освобождаю" to "Runway vacated",
                 "Ухожу на второй круг, нет разрешения" to "Going around, no clearance",
                 "Ухожу на второй круг, полоса занята" to "Going around, runway occupied",
                 "Ухожу на второй круг" to "Going around",
                 "уходите на второй круг" to "go around",
+                "ветер ([0-9]+), ([0-9]+)" to "wind $1, $2",
                 "ветер ([0-9]+) градусов ([0-9]+) метр[а-я]*" to "wind $1 degrees $2 metres",
                 "действует информация ([A-Z])" to "information $1 is current",
                 "Информацию ([A-Z]) получил" to "Information $1 received",
                 "информация ([A-Z])" to "information $1",
                 "прошу руление" to "request taxi",
-                "рулите по ([A-Z, ]+), до предварительного, полоса ([0-9A-ZА-Я]+)" to
+                "рулите по ([A-Z0-9, ]+), до предварительного, (?:полоса|ВПП) ([0-9A-ZА-Я]+)" to
                     "taxi via $1, holding point, runway $2",
-                "Рулю по ([A-Z, ]+), до предварительного, полоса ([0-9A-ZА-Я]+)" to
+                "Рулю по ([A-Z0-9, ]+), до предварительного, (?:полоса|ВПП) ([0-9A-ZА-Я]+)" to
                     "Taxiing via $1, holding point, runway $2",
-                "рулите до предварительного, полоса ([0-9A-ZА-Я]+)" to
+                "рулите до предварительного, (?:полоса|ВПП) ([0-9A-ZА-Я]+)" to
                     "taxi to holding point, runway $1",
-                "Рулю до предварительного, полоса ([0-9A-ZА-Я]+)" to
+                "Рулю до предварительного, (?:полоса|ВПП) ([0-9A-ZА-Я]+)" to
                     "Taxiing to holding point, runway $1",
-                "рулите по ([A-Z, ]+), " to "taxi via $1, ",
-                "Рулю по ([A-Z, ]+), " to "Taxiing via $1, ",
-                "рулите до ([A-Z]), ждите" to "taxi to $1, hold short",
-                "До ([A-Z]), жду" to "To $1, holding",
-                "Стою перед ([A-Z])" to "Holding short of $1",
+                "рулите по ([A-Z0-9, ]+), " to "taxi via $1, ",
+                "Рулю по ([A-Z0-9, ]+), " to "Taxiing via $1, ",
+                "рулите до ([A-Z][0-9]?), ждите" to "taxi to $1, hold short",
+                "До ([A-Z][0-9]?), жду" to "To $1, holding",
+                "Стою перед ([A-Z][0-9]?)" to "Holding short of $1",
                 "уступите дорогу ([A-Z0-9]+) (слева|справа|впереди)" to "give way to $1",
                 "Уступаю ([A-Z0-9]+)" to "Giving way to $1",
                 "Пропустил, продолжаю" to "Traffic passed, continuing",
@@ -250,9 +352,27 @@ object Eng {
                 "прошу запуск" to "request start-up",
                 "запуск разрешаю" to "start-up approved",
                 "Запускаемся" to "Starting up",
-                "работайте с Подходом, 119,4, до свидания" to
-                    "contact Approach, 119 decimal 4, good bye",
-                "Работаю с Подходом, 119,4, до свидания" to "Approach, 119 decimal 4, good bye",
+                "работайте с Подходом, ([0-9]+),([0-9]+), до свидания" to
+                    "contact Approach, $1 decimal $2, good bye",
+                "Работаю с Подходом, ([0-9]+),([0-9]+), до свидания" to
+                    "Approach, $1 decimal $2, good bye",
+                "работайте (?:со Стартом|с Вышкой), ([0-9]+),([0-9]+)" to
+                    "contact Tower, $1 decimal $2",
+                "Работаю (?:со Стартом|с Вышкой), ([0-9]+),([0-9]+)" to "Tower, $1 decimal $2",
+                "работайте с Рулением, ([0-9]+),([0-9]+)" to "contact Ground, $1 decimal $2",
+                "Работаю с Рулением, ([0-9]+),([0-9]+)" to "Ground, $1 decimal $2",
+                "[А-Яа-я]+-Руление" to "Ground",
+                "полосу освободил" to "runway vacated",
+                "разрешение, пункт назначения [А-Яа-я]+, (?:полоса|ВПП) ([0-9A-ZА-Я]+), ответчик ([0-9 ]+)" to
+                    "cleared to destination, runway $1, squawk $2",
+                "Пункт назначения [А-Яа-я]+, (?:полоса|ВПП) ([0-9A-ZА-Я]+), ответчик ([0-9 ]+)" to
+                    "Cleared to destination, runway $1, squawk $2",
+                "Буксировка и запуск разрешены" to "Pushing back",
+                "оставайтесь на месте, взлёт запрещаю" to "hold position, cancel take-off",
+                "Остаюсь на месте" to "Holding",
+                "прекратите взлёт, остановитесь немедленно" to "stop immediately, stop immediately",
+                "Прекращаю взлёт" to "Stopping",
+                "Остановились" to "Stopped",
                 "следуйте в зону ожидания" to "enter the hold",
                 "В зону ожидания" to "Entering the hold",
                 "выходите на прямую" to "proceed to final",
@@ -297,12 +417,29 @@ object Eng {
                 "перегон на стоянку" to "towing to stand",
                 "разрешаю взлёт" to "cleared for takeoff",
                 "буксируемся" to "under tow",
+                "освобождаем полосу" to "vacating runway",
+                "МЭЙДЭЙ" to "MAYDAY",
+                "ПАН-ПАН" to "PAN PAN",
+            )
+            .plus(
+                Nato.pairs
+                    .flatMap { (r, e) ->
+                        listOf(
+                            "освобождение по $r разрешаю" to "vacate via $e",
+                            "Освобождение по $r" to "Vacating via $e",
+                            "По $r, постараемся" to "Via $e, we will try",
+                            "По $r" to "Via $e",
+                            "Не успеваем на $r" to "Unable $e",
+                            "идём до следующей" to "taking the next one",
+                        )
+                    }
+                    .distinct()
             )
             .map { Regex(it.first) to it.second }
 
     fun tr(code: String, s: String): String {
         val n = foreign[code] ?: return s
-        var r = s.replace("Анатолия", n).replace("Лунган", n)
+        var r = s.replace("Туркиш", n).replace("Чайна Саузерн", n)
         for ((k, v) in dict) r = k.replace(r, v)
         return r
     }
@@ -485,19 +622,13 @@ class Crews(private val s: Sim, private val set: Setup) {
         if (canHurry(a))
             s.radio {
                 if (canHurry(a))
-                    s.order(
-                        a,
-                        "после посадки освобождайте полосу без задержки",
-                        "Освобожу без задержки",
-                        null,
-                    ) {
-                        a.hurry = true
-                    }
+                    s.order(a, "освобождайте без задержки", "Без задержки", null) { a.hurry = true }
             }
     }
 
     fun canCont(a: Plane) =
-        s.has(Rule.QUICK) &&
+        (s.has(Rule.QUICK) || s.u.shut(a) != null) &&
+            !s.tutorial &&
             a.st == St.FINAL &&
             a.ask == Ask.LAND &&
             a.eta < 12 &&
@@ -570,7 +701,7 @@ class Crews(private val s: Sim, private val set: Setup) {
             s.say(
                 Who.PILOT,
                 a.call,
-                "${c.name}: " + if (r >= 3) c.warm else s.w.recall(c) ?: c.hello,
+                "${c.name}: " + s.airport.speak(if (r >= 3) c.warm else s.w.recall(c) ?: c.hello),
             )
         }
         if (c.trait == 't') s.talk(1.0)
@@ -629,7 +760,7 @@ class Crews(private val s: Sim, private val set: Setup) {
                 return
             }
             s.x.haz
-                .firstOrNull { !it.handled && time - it.born > lag }
+                .firstOrNull { !it.handled && time - it.born > 1.5 }
                 ?.let {
                     s.x.tap(it.id)
                     return
@@ -666,7 +797,7 @@ class Crews(private val s: Sim, private val set: Setup) {
         // Вылет заждался: ближайший прилёт уходит в зону ожидания, чтобы освободить окно.
         val wait =
             s.planes.any { it.ask == Ask.TAKEOFF && time - it.askAt > 28 && s.wakeLeft(it) == 0 }
-        if (wait)
+        if (wait && !s.k.routes)
             s.planes
                 .firstOrNull {
                     it.st == St.FINAL &&
@@ -680,30 +811,59 @@ class Crews(private val s: Sim, private val set: Setup) {
                     s.x.toHold(it)
                     return
                 }
-        if (!wait || s.planes.any { it.st == St.HOLD && time - it.landAt > 70 })
-            if (s.planes.count { it.st == St.FINAL } < 2)
-                s.planes
-                    .firstOrNull {
-                        it.st == St.HOLD && time - it.landAt > 12 && !s.v.burning(it) && !s.v.sky
-                    }
-                    ?.let {
-                        s.x.resume(it)
-                        return
-                    }
+        if (!s.k.routes)
+            if (!wait || s.planes.any { it.st == St.HOLD && time - it.landAt > 70 })
+                if (s.planes.count { it.st == St.FINAL } < 2)
+                    s.planes
+                        .firstOrNull {
+                            it.st == St.HOLD &&
+                                time - it.landAt > 12 &&
+                                !s.v.burning(it) &&
+                                !s.v.sky
+                        }
+                        ?.let {
+                            s.x.resume(it)
+                            return
+                        }
         for (a in s.planes) {
             if (a.ask == Ask.NONE || time < a.silentUntil) continue
             when (a.ask) {
                 Ask.LAND ->
-                    if (a.eta < (if (set.calm) 6.5 else 13.0) && s.lead(a) == null) {
+                    if (
+                        a.eta < (if (set.calm) 6.5 else 13.0) &&
+                            s.lead(a) == null &&
+                            s.u.shut(a) == null
+                    ) {
                         s.act(a)
                         return
                     }
                 Ask.TAKEOFF ->
-                    if (time - a.askAt > lag && canTakeoff(a)) {
+                    if (time - a.askAt > lag && canTakeoff(a) && time >= a.slotFrom) {
                         if (bars && a.st == St.TAXI_OUT) {
                             flip()
                             return
                         }
+                        s.act(a)
+                        return
+                    }
+                Ask.CROSS ->
+                    if (set.tower) {
+                        if (
+                            !s.busy(a.rw, a) &&
+                                s.planes.none { l ->
+                                    l.st == St.FINAL && l.rwy.group == a.rwy.group && l.eta < 9
+                                }
+                        ) {
+                            s.act(a)
+                            return
+                        }
+                    } else if (
+                        time - a.askAt > lag &&
+                            !s.busy(a.rw, a) &&
+                            s.planes.none { l ->
+                                l.st == St.FINAL && l.rwy.group == a.rwy.group && l.eta < 9
+                            }
+                    ) {
                         s.act(a)
                         return
                     }
@@ -751,7 +911,7 @@ class Crews(private val s: Sim, private val set: Setup) {
     // ---------- Шаг ----------
     fun step(dt: Double) {
         val left = s.length - time
-        if (set.calm || set.tower) auto()
+        if (set.tower) s.colleague { auto() } else if (set.calm) auto()
         if (time >= twinAt && left > 60)
             s.planes
                 .firstOrNull {
@@ -893,6 +1053,7 @@ class Crews(private val s: Sim, private val set: Setup) {
                 "kzn" to V(168.0, 172.0),
                 "svx" to V(262.0, 82.0),
                 "vko" to V(306.0, 540.0),
+                "nsk" to V(112.0, 452.0),
                 "sev" to V(228.0, 420.0),
                 "bkv" to V(153.0, 472.0),
                 "dme" to V(155.0, 512.0),

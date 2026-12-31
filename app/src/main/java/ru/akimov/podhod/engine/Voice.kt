@@ -177,7 +177,7 @@ object Voice {
             else null
         val rwy =
             words
-                .indexOfFirst { it.startsWith("полос") }
+                .indexOfFirst { it.startsWith("полос") || it == "впп" }
                 .let { i -> if (i < 0) null else nums.firstOrNull { it.first == i + 1 } }
         val calls =
             nums
@@ -206,6 +206,61 @@ object Voice {
                     x.hold(it)
                     true
                 }
+            }
+            has(t, "прекратите взлет", "остановитесь немедленно") -> {
+                want = { s.u.canStop(it) }
+                verb = "взлёт прекратить"
+                go = {
+                    s.u.stop(it)
+                    true
+                }
+            }
+            has(t, "взлет запрещаю", "оставайтесь на месте") -> {
+                want = { s.u.canCancel(it) }
+                verb = "взлёт отменить"
+                go = {
+                    s.u.cancel(it)
+                    true
+                }
+            }
+            has(t, "продолжайте заход") -> {
+                want = { s.y.canCont(it) }
+                verb = "продолжайте заход"
+                go = {
+                    s.y.cont(it)
+                    true
+                }
+            }
+            has(t, "коротк", "средний", "средним", "длинн") -> {
+                val leg = if (has(t, "коротк")) 0 else if (has(t, "длинн")) 2 else 1
+                want = { s.k.canRoute(it) }
+                verb = "${Zone.LEGS[leg]} заход"
+                go = { s.k.route(it, leg) }
+            }
+            has(t, "вираж") -> {
+                want = { s.k.canLoop(it) }
+                verb = "вираж"
+                go = { s.k.loop(it) }
+            }
+            has(t, "набирайте", "с контролем") && s.k.outs.any { it.asks } -> {
+                val o =
+                    s.k.outs
+                        .filter { it.asks }
+                        .let { l ->
+                            l.firstOrNull { q -> nums.any { it.second == "${q.num}" } } ?: l.first()
+                        }
+                s.k.go(o.id)
+                return "${o.call}: ${if (o.st == 1) "набор" else "Контроль"}"
+            }
+            has(t, "разрешение", "ответчик") -> {
+                want = { it.ask == Ask.CLEAR }
+                verb = "разрешение"
+                go = { s.act(it) }
+            }
+            has(t, "работайте с") -> {
+                want = { it.ask == Ask.PASS || it.ask == Ask.BYE }
+                verb = "передать"
+                go = { s.act(it) }
             }
             has(t, "запасн") -> {
                 want = { x.canDivert(it) }
@@ -247,12 +302,17 @@ object Voice {
                     true
                 }
             }
+            has(t, "предварительн") && s.planes.any { it.ask == Ask.TAXI } -> {
+                want = { it.ask == Ask.TAXI }
+                verb = "предварительный"
+                go = { s.act(it) }
+            }
             has(t, "после севш") -> {
                 want = { s.leader(it) != null }
                 verb = "после севшего"
                 go = { s.conditional(it) }
             }
-            has(t, "занимайте", "исполнительн") -> {
+            has(t, "занимайте", "исполнительн") && !has(t, "взлет") -> {
                 want = { s.canLineup(it) }
                 verb = "занять и ждать"
                 go = { s.lineup(it) }
@@ -296,6 +356,11 @@ object Voice {
                             true
                         }
                 }
+            }
+            has(t, "запуск") && s.planes.any { it.ask == Ask.START } -> {
+                want = { it.ask == Ask.START }
+                verb = "запуск"
+                go = { s.act(it) }
             }
             has(t, "букси", "выталк") -> {
                 want = { it.ask == Ask.PUSH }

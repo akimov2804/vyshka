@@ -106,6 +106,9 @@ object Mates {
         )
 
     fun get(id: String?) = all.firstOrNull { it.id == id }
+
+    /** Коллега на Рулении, когда игрок сидит на Старте. */
+    val ground = Mate("gnd", "Руление", "", 2.4, 0.0, 0, 0.0, listOf("Принял."))
 }
 
 /** Настройки смены, которые не зависят от карьеры: режим, люди, что обязательно случится. */
@@ -120,7 +123,7 @@ class Setup(
     val own: Airline? = null,
     val tired: Boolean = false,
     val calm: Boolean = false,
-    val tower: Boolean = false,
+    tower: Boolean = false,
     val english: Boolean = false,
     val theme: Theme = Theme.NONE,
     val rel: Map<String, Int> = emptyMap(),
@@ -135,7 +138,22 @@ class Setup(
     val blow: Boolean = false,
     /** Прилёты приходят от своего Подхода. */
     val fed: Boolean = false,
-)
+    /** Полный порядок вылета: разрешение, буксировка с запуском, руление, исполнительный, взлёт. */
+    val full: Boolean = false,
+    /** Игрок ведёт только полосу, перрон у коллеги. */
+    start: Boolean = false,
+    /** Во сколько раз реже обычного идут борты. */
+    val thin: Double = 1.0,
+    /** Считать риск и прерывать смену на пределе. */
+    val risk: Boolean = false,
+    /** Места игрока, сумма Seat.bit. */
+    val seats: Int = if (tower) Seat.GROUND else if (start) Seat.TOWER else Seat.ALL,
+) {
+    /** Полосу ведёт коллега. */
+    val tower = seats and Seat.TWR.bit == 0
+    /** Перрон ведёт коллега. */
+    val start = seats and Seat.GND.bit == 0
+}
 
 /** Всё, что случается на смене сверх посадок и взлётов. */
 class Disruptions(private val s: Sim, private val set: Setup) {
@@ -254,7 +272,8 @@ class Disruptions(private val s: Sim, private val set: Setup) {
 
     // ---------- Кнопки над картой ----------
     fun acts(): List<Act> {
-        val r = ArrayList<Act>(s.z.acts())
+        val r = ArrayList<Act>(s.u.acts())
+        r += s.z.acts()
         r += s.w.acts()
         r += s.v.acts()
         for (i in intents) r +=
@@ -359,6 +378,8 @@ class Disruptions(private val s: Sim, private val set: Setup) {
                 s.order(a, "следуйте в зону ожидания", "В зону ожидания", null) {
                     if (a.st == St.FINAL) {
                         a.st = St.HOLD
+                        a.app = false
+                        a.door = -1
                         a.cleared = false
                         a.ask = Ask.NONE
                         a.landAt = time
@@ -374,6 +395,8 @@ class Disruptions(private val s: Sim, private val set: Setup) {
                 s.order(a, "следуйте в зону ожидания", "В зону ожидания", null) {
                     if (a.st == St.FINAL) {
                         a.st = St.HOLD
+                        a.app = false
+                        a.door = -1
                         a.cleared = false
                         a.ask = Ask.NONE
                         a.landAt = time
@@ -438,6 +461,8 @@ class Disruptions(private val s: Sim, private val set: Setup) {
 
     fun canAhead(a: Plane) =
         s.has(Rule.HOLD) &&
+            !a.app &&
+            before(a)?.app != true &&
             a.st == St.FINAL &&
             a.eta > 12 &&
             before(a)?.let { it.eta > 9 && !it.cleared } == true
@@ -449,6 +474,7 @@ class Disruptions(private val s: Sim, private val set: Setup) {
             val b = before(a)
             if (b != null && canAhead(a))
                 s.order(a, "заходите перед ${b.code}", "Захожу перед ${b.code}", null) {
+                    s.w.order(a, b)
                     val e = a.eta
                     a.eta = b.eta
                     b.eta = max(e, a.eta + s.trail(a.size, b.size))
@@ -465,7 +491,8 @@ class Disruptions(private val s: Sim, private val set: Setup) {
         }
     }
 
-    fun canSpeed(a: Plane) = s.has(Rule.SPEED) && a.st == St.FINAL && a.eta > 7 && !a.mute
+    fun canSpeed(a: Plane) =
+        s.has(Rule.SPEED) && !(a.app && a.leg < 0) && a.st == St.FINAL && a.eta > 7 && !a.mute
 
     fun speed(a: Plane, up: Boolean) {
         if (!canSpeed(a)) return
@@ -720,7 +747,12 @@ class Disruptions(private val s: Sim, private val set: Setup) {
                             Ask.START,
                             Ask.TAXI,
                             Ask.HANGAR,
-                        )) && !s.v.deaf && time - it.askAt > m.lag * 0.5 && it.link == null
+                            Ask.CLEAR,
+                        )) &&
+                        !(set.start && s.u.mine(it)) &&
+                        (set.start || !s.v.deaf) &&
+                        time - it.askAt > m.lag * 0.5 &&
+                        it.link == null
                 }
                 .sortedBy { it.askAt }
                 .firstOrNull { it2 ->
@@ -746,7 +778,7 @@ class Disruptions(private val s: Sim, private val set: Setup) {
                 say("${m.name}: ой, поставила как получилось.")
             }
         } else s.act(a)
-        if (chance(0.1)) say("${m.name}: ${m.lines.random(rnd)}")
+        if (m !== Mates.ground && chance(0.1)) say("${m.name}: ${m.lines.random(rnd)}")
     }
 
     // ---------- Шаг ----------
@@ -777,7 +809,7 @@ class Disruptions(private val s: Sim, private val set: Setup) {
                     say("${it.code} на вызовы не отвечает. Прожектор наготове.")
                     s.newAlert++
                 }
-        if (time >= fuelAt)
+        if (time >= fuelAt && !set.calm)
             s.planes
                 .firstOrNull {
                     it.st == St.FINAL && it.fuel == 0.0 && it.trouble == null && it.eta > 12
@@ -808,7 +840,7 @@ class Disruptions(private val s: Sim, private val set: Setup) {
         vip()
         fail()
         if (set.trainee) train()
-        s.mate?.let { help(it) }
+        if (set.start) s.colleague { help(Mates.ground) } else s.mate?.let { help(it) }
         // Двое сошлись на прямой: задний уходит.
         val f = s.planes.filter { it.st == St.FINAL }.sortedBy { it.eta }
         for (i in 1 until f.size) if (
@@ -867,18 +899,23 @@ class Disruptions(private val s: Sim, private val set: Setup) {
     }
 
     private fun hazards(dt: Double) {
-        if (time >= hazAt && s.length - time > 30) {
+        if (
+            time >= hazAt &&
+                s.length - time > 30 &&
+                !(set.calm &&
+                    s.planes.any {
+                        it.st == St.ROLLOUT ||
+                            it.st == St.TAKEOFF ||
+                            it.st == St.LINEUP ||
+                            it.st == St.AWAY ||
+                            it.st == St.FINAL && it.eta < 12
+                    })
+        ) {
             hazAt = time + rnd(65.0, 110.0)
             val r = s.field.runways.random(rnd)
             val at = r.at(r.len * rnd(0.25, 0.75))
             val k =
-                listOf(
-                        "fod",
-                        "drone",
-                        if (s.airport.id == "sev") "moose" else "dog",
-                        "moose",
-                        "man",
-                    )
+                listOf("fod", "drone", if (s.airport.polar) "moose" else "dog", "moose", "man")
                     .random(rnd)
             haz +=
                 when (k) {
@@ -958,6 +995,33 @@ class Disruptions(private val s: Sim, private val set: Setup) {
         }
         if (s.wx == Wx.RAIN || s.wx == Wx.STORM) grip = max(0.2, grip - dt * 0.0014)
         if (s.wx == Wx.SNOW) grip = max(0.16, grip - dt * 0.0018)
+    }
+
+    /** Что погода готовит дальше: время и чем это кончится. */
+    internal fun soon(): List<Pair<Double, String>> {
+        val r = ArrayList<Pair<Double, String>>()
+        if (gustAt < 1e11) r += gustAt to "порывы сбоку"
+        if (gust) r += gustUntil to "порывы стихнут"
+        if (shearAt < 1e11) r += shearAt to "возможен сдвиг ветра"
+        stormP?.let { p ->
+            val q = s.rwLand.a
+            fun near(t: Double): Boolean {
+                return stormR > (p + stormV * t - q).len()
+            }
+            val now = near(0.0)
+            (1..9)
+                .firstOrNull { near(it * 10.0) != now }
+                ?.let {
+                    r +=
+                        (time + it * 10.0) to
+                            (if (now) "гроза уйдёт от торца" else "гроза накроет торец")
+                }
+        }
+        if (s.has(Rule.GRIP) && s.wx in listOf(Wx.RAIN, Wx.STORM, Wx.SNOW) && grip > 0.31)
+            r +=
+                (time + (grip - 0.3) / (if (s.wx == Wx.SNOW) 0.0018 else 0.0014)) to
+                    "сцепление упадёт ниже 0,3"
+        return r
     }
 
     internal fun cleaned() {
@@ -1074,13 +1138,13 @@ class Disruptions(private val s: Sim, private val set: Setup) {
             vipAt = 1e12
             vipFrom = time + 26
             say(
-                "Через 26 секунд спецрейс. До его посадки никто не садится перед ним и не взлетает."
+                "Через 26 секунд литерный рейс. До его посадки никто не садится перед ним и не взлетает."
             )
             s.newAlert++
         }
         if (!vipSoon) return
         if (time >= vipFrom && vipId < 0) {
-            val v = s.spawnType("A333", "Спецборт", true)
+            val v = s.spawnType("IL96", "Спецборт", true)
             if (v == null) {
                 vipFrom = 1e12
                 return
@@ -1098,8 +1162,8 @@ class Disruptions(private val s: Sim, private val set: Setup) {
             if (v == null || v.st != St.FINAL) {
                 val clean = v != null && v.st == St.ROLLOUT && !vipBad
                 s.note(
-                    if (clean) "Спецрейс принят без единой помехи."
-                    else "Спецрейсу помешали на прямой.",
+                    if (clean) "Литерный рейс принят без единой помехи."
+                    else "Литерному рейсу помешали на прямой.",
                     if (clean) 7 else -7,
                 )
                 v?.trouble = null
@@ -1139,7 +1203,7 @@ class Disruptions(private val s: Sim, private val set: Setup) {
     // ---------- Отказ на разбеге и птицы после взлёта ----------
     internal fun onRoll(a: Plane) {
         if (s.events && !s.tutorial && !set.quiet) {
-            if (chance(0.045) && "abort" !in s.seenEvents) a.fate = "abort"
+            if (!s.has(Rule.ABORT) && chance(0.045) && "abort" !in s.seenEvents) a.fate = "abort"
             else if (chance(0.045) && "strike" !in s.seenEvents) a.fate = "strike"
         }
     }

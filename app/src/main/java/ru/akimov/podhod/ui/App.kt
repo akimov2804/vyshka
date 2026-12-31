@@ -25,6 +25,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.max
 import ru.akimov.podhod.Audio
 import ru.akimov.podhod.Ear
 import ru.akimov.podhod.Store
@@ -43,6 +44,7 @@ enum class Kind {
     CALM,
     DAYLONG,
     SOLO,
+    LEVEL,
 }
 
 class Run(
@@ -55,7 +57,30 @@ class Run(
     val code: String? = null,
     val solo: Solo? = null,
     val season: Int = 0,
-)
+    /** Начало смены для сохранения. */
+    val keep: String? = null,
+    val back: Boolean = false,
+    val level: Level? = null,
+    /** Та же смена с самого начала: для перемотки. */
+    val again: (() -> Sim)? = null,
+) {
+    /** Та же смена с секунды at: команды до неё те же, дальше решает игрок. */
+    fun rewind(old: Sim, at: Double, kind: Kind = this.kind): Run? {
+        val s = again?.invoke() ?: return null
+        s.ink.replay(old.ink.code(), (at / Replay.TICK).toInt())
+        s.ink.cmd("back", old.rep.rewinds + 1)
+        return Run(
+            s,
+            light,
+            kind,
+            season = season,
+            keep = if (kind == this.kind) keep else null,
+            back = true,
+            level = level,
+            again = again,
+        )
+    }
+}
 
 private class Pre(val rules: List<Rule>, val go: () -> Unit)
 
@@ -124,64 +149,121 @@ fun App(store: Store, audio: Audio, ear: Ear) {
     }
 
     fun lesson() {
-        val s = Sim(World.airports[0], 1, 1e9, 7, events = false, tutorial = true, variant = 0)
+        val s =
+            Sim(
+                World.airports[0],
+                1,
+                1e9,
+                7,
+                events = false,
+                tutorial = true,
+                variant = 0,
+                setup = Setup(full = true),
+            )
         run = Run(s, Light.DAY, Kind.LESSON, Tutorial(s))
     }
     fun seed() = System.nanoTime()
-    fun career(a: Airport) {
+    /** back — недоигранная смена: те же условия и команды до той же секунды. */
+    fun career(a: Airport, back: List<String>? = null) {
         val go = { fresh: List<Rule> ->
-            val l = if (a.retro) Light.DAY else c.light(c.day)
-            val rules = if (a.retro) c.rules + Rule.STRIPS else c.rules
+            val seed = back?.get(4)?.toLong() ?: seed()
+            val l = if (a.retro) Light.DAY else c.lightOf()
+            val seats = if (a.retro || a.id == "own") Seat.ALL else c.seats
+            val rules =
+                (if (a.retro) c.rules + Rule.STRIPS else c.rules) +
+                    (if (seats != Seat.ALL && seats and Seat.APP.bit != 0) setOf(Rule.AIRWAY)
+                    else emptySet()) +
+                    (if (seats != Seat.ALL && seats and Seat.DEP.bit != 0) setOf(Rule.CLIMB)
+                    else emptySet())
             World.omsk = c.omsk
             val wx =
-                if (a.id == "sev" || Rule.WEATHER !in rules) null
+                if (a.season(c.season) == 3 && a.polar || Rule.WEATHER !in rules) null
                 else
                     when (c.season) {
-                        0 ->
-                            listOf(
-                                Wx.CLEAR,
-                                Wx.CLEAR,
-                                Wx.CLEAR,
-                                Wx.RAIN,
-                                Wx.FOG,
-                                if (Rule.STORM in rules) Wx.STORM else Wx.RAIN,
-                            )
-                        1 -> listOf(Wx.CLEAR, Wx.CLEAR, Wx.RAIN, Wx.RAIN, Wx.FOG)
-                        2 -> listOf(Wx.CLEAR, Wx.CLEAR, Wx.FOG, Wx.RAIN, Wx.SNOW)
-                        else -> listOf(Wx.CLEAR, Wx.SNOW, Wx.SNOW, Wx.FOG)
-                    }.random()
+                            0 ->
+                                listOf(
+                                    Wx.CLEAR,
+                                    Wx.CLEAR,
+                                    Wx.CLEAR,
+                                    Wx.RAIN,
+                                    Wx.FOG,
+                                    if (Rule.STORM in rules) Wx.STORM else Wx.RAIN,
+                                )
+                            1 -> listOf(Wx.CLEAR, Wx.CLEAR, Wx.RAIN, Wx.RAIN, Wx.FOG)
+                            2 -> listOf(Wx.CLEAR, Wx.CLEAR, Wx.FOG, Wx.RAIN, Wx.SNOW)
+                            else -> listOf(Wx.CLEAR, Wx.SNOW, Wx.SNOW, Wx.FOG)
+                        }
+                        .random()
+                        .let { w ->
+                            if (back != null) Wx.values().firstOrNull { it.name == back[5] } else w
+                        }
+            val plan =
+                Setup(
+                    full = c.full && !a.retro,
+                    seats = seats,
+                    thin = c.thin(a),
+                    risk = true,
+                    mate = if (seats and Seat.GND.bit == 0) null else Mates.get(c.mate),
+                    trainee = c.trainee && "teach" in c.flags && seats and Seat.TWR.bit != 0,
+                    force = fresh.toSet(),
+                    own = c.own,
+                    tired = c.tired,
+                    english = c.english,
+                    theme = if (a.retro || c.mode == 0) Theme.NONE else c.theme,
+                    rel = c.rel.toMap(),
+                    deals = c.deals.keys.toSet(),
+                    adapt = c.adapt,
+                    carry = Carry.parse(c.carry),
+                    memo = c.memo.toMap(),
+                )
+            val flow = c.density(a)
+            val long = c.minutes * 60.0
+            val mods = c.mods()
+            val seen = c.recent.toSet()
+            val omsk = c.omsk
+            val make = {
+                World.omsk = omsk
+                Sim(
+                    a,
+                    flow,
+                    long,
+                    seed,
+                    mods,
+                    weather = wx,
+                    events = seats and Seat.TWR.bit != 0,
+                    skipEvents = seen,
+                    rules = rules,
+                    setup = plan,
+                    night = l != Light.DAY,
+                )
+            }
             run =
                 Run(
-                    Sim(
-                        a,
-                        c.density(a),
-                        c.minutes * 60.0,
-                        seed(),
-                        c.mods(),
-                        weather = wx,
-                        skipEvents = c.recent.toSet(),
-                        rules = rules,
-                        setup =
-                            Setup(
-                                mate = Mates.get(c.mate),
-                                trainee = c.trainee && "teach" in c.flags,
-                                force = fresh.toSet(),
-                                own = c.own,
-                                tired = c.tired,
-                                english = c.english,
-                                theme = if (a.retro || c.mode == 0) Theme.NONE else c.theme,
-                                rel = c.rel.toMap(),
-                                deals = c.deals.keys.toSet(),
-                                adapt = c.adapt,
-                                carry = Carry.parse(c.carry),
-                                memo = c.memo.toMap(),
-                            ),
-                        night = l != Light.DAY,
-                    ),
+                    make(),
                     l,
                     Kind.CAREER,
-                    season = c.season,
+                    season = a.season(c.season),
+                    keep =
+                        listOf(
+                                Replay.ENGINE,
+                                c.shifts,
+                                c.day,
+                                a.id,
+                                seed,
+                                wx?.name ?: "-",
+                                fresh.joinToString(",") { it.name },
+                                listOf(c.mode, c.minutes, c.seats, c.hour, c.full, c.exp)
+                                    .joinToString(","),
+                            )
+                            .joinToString(";"),
+                    back = back != null,
+                    again = make,
                 )
+            back?.let { run!!.sim.ink.replay(it[8]) }
+        }
+        if (back != null) {
+            go(back[6].split(",").mapNotNull { n -> Rule.values().firstOrNull { it.name == n } })
+            return
         }
         // Больше трёх новых правил за раз не показываем: остальные придут на следующих сменах.
         val fresh =
@@ -198,32 +280,62 @@ fun App(store: Store, audio: Audio, ear: Ear) {
                     go(if (c.mode == 1) fresh else emptyList())
                 }
     }
+    /** Недоигранная смена, если она ещё подходит к этой карьере. */
+    fun unfinished(): List<String>? =
+        store.shift?.split(";", limit = 9)?.takeIf {
+            it.size == 9 &&
+                it[0] == "${Replay.ENGINE}" &&
+                it[1] == "${c.shifts}" &&
+                it[2] == "${c.day}" &&
+                it[7] == listOf(c.mode, c.minutes, c.seats, c.hour, c.full, c.exp).joinToString(",")
+        }
     fun free(p: Plan, seed: Long) {
-        World.omsk = 0
+        val plan =
+            Setup(
+                full = c.full && !World.airport(p.airport).retro,
+                twists = p.twists.toSet(),
+                wind = p.wind,
+                own = c.own,
+                english = c.english,
+                calls = p.calls,
+            )
+        val make = {
+            World.omsk = 0
+            Sim(
+                World.airport(p.airport),
+                p.density,
+                p.minutes * 60.0,
+                seed,
+                Mods(look = 34.0, extra = true),
+                events = p.events,
+                rules = p.rules + p.twists,
+                weather = p.wx,
+                setup = plan,
+                night = p.light != Light.DAY,
+            )
+        }
         run =
             Run(
-                Sim(
-                    World.airport(p.airport),
-                    p.density,
-                    p.minutes * 60.0,
-                    seed,
-                    Mods(look = 34.0, extra = true),
-                    events = p.events,
-                    rules = p.rules + p.twists,
-                    weather = p.wx,
-                    setup =
-                        Setup(
-                            twists = p.twists.toSet(),
-                            wind = p.wind,
-                            own = c.own,
-                            english = c.english,
-                            calls = p.calls,
-                        ),
-                    night = p.light != Light.DAY,
-                ),
+                make(),
                 p.light,
                 Kind.FREE,
                 code = if (p.airport == "own") null else p.share(seed),
+                again = make,
+            )
+    }
+    fun level(l: Level) {
+        val make = {
+            World.omsk = 0
+            l.sim()
+        }
+        run =
+            Run(
+                make(),
+                l.light,
+                Kind.LEVEL,
+                season = if (l.wx == Wx.SNOW) 3 else 0,
+                level = l,
+                again = make,
             )
     }
 
@@ -232,6 +344,7 @@ fun App(store: Store, audio: Audio, ear: Ear) {
     fun close(x: Run) {
         val s = x.sim
         var rec: String? = null
+        if (x.keep != null) store.shift = null
         val p = if (x.kind == Kind.CAREER) c.finish(s.airport, s) else null
         val news = ArrayList<String>()
         if (x.kind == Kind.CAREER) {
@@ -278,7 +391,7 @@ fun App(store: Store, audio: Audio, ear: Ear) {
             Kind.SOLO -> {
                 val v = x.solo!!.score
                 rec =
-                    "Подход ${x.solo.app.score}, Вышка ${s.rep.score}, вместе $v. Опыт +${c.post("solo", v)}"
+                    "Подход ${x.solo.app.score}, Старт ${s.rep.score}, вместе $v. Опыт +${c.post("solo", v)}"
             }
             Kind.ENDLESS -> {
                 val n =
@@ -296,6 +409,23 @@ fun App(store: Store, audio: Audio, ear: Ear) {
                     "Инструктор остановил на ${m(t)}, бортов ${s.rep.handled}. " +
                         (if (t > old && old > 0) "Дольше, чем раньше: было ${m(old)}. " else "") +
                         "Опыт +$e"
+            }
+            Kind.LEVEL -> {
+                val l = x.level!!
+                val g = l.grade(s)
+                val old = c.stars[l.id] ?: 0
+                val e = max(0, g - old) * 8
+                if (g > old) {
+                    c.stars[l.id] = g
+                    c.exp += e
+                }
+                rec =
+                    "${l.ap.name}, «${l.name}»: оценка ${Levels.LETTERS[g]}. " +
+                        (if (old == 0) ""
+                        else if (g > old) "Было ${Levels.LETTERS[old]}. "
+                        else "Лучшая ${Levels.LETTERS[max(old, g)]}. ") +
+                        l.next(s) +
+                        if (e > 0) " Опыт +$e" else ""
             }
             Kind.TASK -> {
                 val t = x.task!!
@@ -361,6 +491,15 @@ fun App(store: Store, audio: Audio, ear: Ear) {
                         c.window = it
                         store.save()
                     },
+                    keep = r.keep?.let { k -> { s: Sim -> store.shift = "$k;${s.ink.code()}" } },
+                    back = r.back,
+                    onRewind =
+                        if (r.again == null) null
+                        else { t: Double -> r.rewind(r.sim, t)?.let { run = it } },
+                    later = {
+                        run = null
+                        ver++
+                    },
                     onEnd = {
                         if (r.lesson != null) {
                             c.tutorialDone = true
@@ -378,6 +517,7 @@ fun App(store: Store, audio: Audio, ear: Ear) {
                         run = null
                     },
                     onQuit = {
+                        if (r.keep != null) store.shift = null
                         if (r.kind == Kind.CALM) ver++
                         if (r.lesson != null) {
                             c.tutorialDone = true
@@ -400,6 +540,21 @@ fun App(store: Store, audio: Audio, ear: Ear) {
                     d.run.light,
                     d.run.season,
                     INKS[c.ownA % INKS.size] to INKS[c.ownB % INKS.size],
+                    if (d.run.again == null) null
+                    else
+                        { t: Double ->
+                            d.run
+                                .rewind(
+                                    d.run.sim,
+                                    t,
+                                    if (d.run.kind == Kind.LEVEL) Kind.LEVEL else Kind.FREE,
+                                )
+                                ?.let {
+                                    clip = null
+                                    done = null
+                                    run = it
+                                }
+                        },
                 ) {
                     clip = null
                 }
@@ -421,7 +576,34 @@ fun App(store: Store, audio: Audio, ear: Ear) {
                 done = null
             }
         d != null ->
-            ReportScreen(audio, d.run.sim, d.pay, d.record, d.news, d.run.code, { clip = it }) {
+            ReportScreen(
+                audio,
+                d.run.sim,
+                d.pay,
+                d.record,
+                d.news,
+                d.run.code,
+                { clip = it },
+                d.run.level
+                    ?.let { l ->
+                        val n = Levels.of(l.ap).getOrNull(l.n)?.takeIf { Levels.open(c, it) }
+                        listOfNotNull(
+                            "Ещё раз" to
+                                {
+                                    done = null
+                                    level(l)
+                                },
+                            n?.let { x ->
+                                "Дальше: ${x.name}" to
+                                    {
+                                        done = null
+                                        level(x)
+                                    }
+                            },
+                        )
+                    }
+                    .orEmpty(),
+            ) {
                 done = null
             }
         iq != null ->
@@ -462,7 +644,7 @@ fun App(store: Store, audio: Audio, ear: Ear) {
             ExamScreen(
                 ex.name,
                 { Exam.of(ex) },
-                "${ex.name} открыт.",
+                "Допуск в аэропорт «${ex.name}» ваш: за смены там платят на 20 % больше.",
                 { ok ->
                     if (ok) {
                         c.exams += ex.id
@@ -503,6 +685,7 @@ fun App(store: Store, audio: Audio, ear: Ear) {
                 { lesson() },
                 { career(it) },
                 { p, s -> free(p, s) },
+                { level(it) },
                 { run = it },
                 { exam = it },
                 { med = true },
@@ -510,6 +693,9 @@ fun App(store: Store, audio: Audio, ear: Ear) {
                 { qual = it },
                 { post = it },
                 { build = true },
+                unfinished()?.let { b ->
+                    World.airports.firstOrNull { it.id == b[3] }?.let { a -> a to { career(a, b) } }
+                },
             )
     }
 }
@@ -547,6 +733,7 @@ private fun Home(
     lesson: () -> Unit,
     career: (Airport) -> Unit,
     free: (Plan, Long) -> Unit,
+    level: (Level) -> Unit,
     start: (Run) -> Unit,
     exam: (Airport) -> Unit,
     med: () -> Unit,
@@ -554,6 +741,7 @@ private fun Home(
     qual: (Qual) -> Unit,
     post: (Post5) -> Unit,
     build: () -> Unit,
+    back: Pair<Airport, () -> Unit>?,
 ) {
     ver.let {}
     val c = store.career
@@ -571,8 +759,19 @@ private fun Home(
                 ) {
                     when (tab) {
                         0 ->
-                            ShiftTab(c, ver, high * 0.42f, saved, career, exam, med, lesson, setTab)
-                        1 -> ModesTab(c, ver, saved, free, start, post, build)
+                            ShiftTab(
+                                c,
+                                ver,
+                                high * 0.42f,
+                                saved,
+                                career,
+                                exam,
+                                med,
+                                lesson,
+                                setTab,
+                                back,
+                            )
+                        1 -> ModesTab(c, ver, saved, free, level, start, post, build)
                         2 -> ServiceTab(c, ver, saved, chat, qual)
                         3 -> LogTab(c, ver, saved)
                         else -> MoreTab(store, ver, saved, lesson)
@@ -642,7 +841,9 @@ internal object Covers {
     private var big: Pair<String, androidx.compose.ui.graphics.ImageBitmap>? = null
 
     fun name(a: Airport, season: Int, l: Light) =
-        "cover/${a.id}${if (a.id == "sev" || season == 3) 3 else if (season == 1) 1 else 0}${when (l) { Light.DAY -> 'd'
+        "cover/${a.id}${when (a.season(season)) { 3 -> 3
+ 1 -> 1
+ else -> 0 }}${when (l) { Light.DAY -> 'd'
  Light.NIGHT -> 'n'
  else -> 'e' }}.webp"
 
@@ -701,13 +902,14 @@ private fun ShiftTab(
     med: () -> Unit,
     lesson: () -> Unit,
     setTab: (Int) -> Unit,
+    back: Pair<Airport, () -> Unit>?,
 ) {
     ver.let {}
     val ctx = LocalContext.current
     val ports = World.airports + listOfNotNull(World.own)
     val a = ports.firstOrNull { it.id == c.port } ?: ports[0]
     val duty = c.duty(c.day)
-    val light = c.light(c.day)
+    val light = c.lightOf()
     val open = c.unlocked(a)
     val due = c.examDue(a)
     val nx = c.nextExp
@@ -762,6 +964,14 @@ private fun ShiftTab(
         }
     }
     Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 18.dp)) {
+        if (back != null)
+            Item(
+                Ic.play,
+                "Продолжить смену: ${back.first.name}",
+                "Вы вышли не доиграв. Новая смена её сотрёт",
+                Modifier.padding(top = 8.dp),
+                click = back.second,
+            )
         if (open)
             Btn(
                 if (c.medDue) "Сначала медкомиссия"
@@ -774,26 +984,30 @@ private fun ShiftTab(
             ) {
                 if (c.medDue) med() else go(a)
             }
-        else if (due)
-            Btn(
-                "Сдать экзамен на допуск",
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                on = !c.medDue,
-                main = true,
-                h = 60.dp,
-                size = 19.sp,
-                icon = Ic.book,
-            ) {
-                exam(a)
+        // То, что меняют чаще всего: какой час и за каким местом работать.
+        T("Час смены", 14.sp, C.dim, mod = Modifier.padding(top = 14.dp, bottom = 6.dp))
+        Seg(listOf("График") + Flow.hours, c.hour + 1) {
+            c.hour = it - 1
+            saved()
+        }
+        if (!a.retro && a.id != "own") {
+            T("Рабочие места", 14.sp, C.dim, mod = Modifier.padding(top = 12.dp, bottom = 6.dp))
+            Seats(c.seats, a.role) {
+                c.seats = it
+                saved()
             }
-        else
-            Btn(
-                "Откроется при опыте ${a.needExp}, сейчас ${c.exp}",
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                on = false,
-                h = 60.dp,
-                icon = Ic.lock,
-            ) {}
+            T(
+                (if (c.seats == Seat.ALL) "Вы один на весь аэродром."
+                else
+                    "Остальное ведут коллеги. Опыта на ${(35 - 6 * Seat.list(c.seats).size)} % меньше.") +
+                    (if (c.seats == Seat.ALL && Rule.AIRWAY !in c.rules)
+                        " Подход подключится при опыте ${Rule.AIRWAY.exp}, Выход при ${Rule.CLIMB.exp}."
+                    else ""),
+                14.sp,
+                C.dim,
+                mod = Modifier.padding(top = 6.dp),
+            )
+        }
         // Не больше двух советов сразу: сначала то, что мешает работать.
         val next = ArrayList<@Composable () -> Unit>()
         val gap = Modifier.padding(top = 10.dp)
@@ -843,14 +1057,15 @@ private fun ShiftTab(
                     if (c.swap()) saved()
                 }
             }
-        ports
-            .firstOrNull { it.id != a.id && c.examDue(it) }
-            ?.let { e ->
-                next += {
-                    Item(Ic.book, "${e.name}: можно сдавать экзамен", "Опыта уже хватает", gap) {
-                        c.port = e.id
-                        saved()
-                    }
+        if (due)
+            next += {
+                Item(
+                    Ic.book,
+                    "Сдать экзамен на допуск",
+                    "Не обязательно, но за смены здесь будут платить на 20 % больше",
+                    gap,
+                ) {
+                    exam(a)
                 }
             }
         if (c.points > 0 && Skills.all.any { c.skill(it.id) < 3 })
@@ -870,7 +1085,7 @@ private fun ShiftTab(
         if (open && c.theme != Theme.NONE && c.mode > 0 && !a.retro)
             Item(Ic.star, c.theme.ru, c.theme.about, gap, end = {})
 
-        Title("Аэропорты", "открыто ${ports.count { c.unlocked(it) }} из ${ports.size}")
+        Title("Аэропорты", "допусков ${ports.count { c.licensed(it) }}")
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             Arrangement.spacedBy(10.dp),
@@ -911,8 +1126,7 @@ private fun ShiftTab(
                     Column(Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
                         T(p.name, 15.sp, bold = true, lines = 1)
                         T(
-                            if (on) "Поток ${flow(c.density(p))}"
-                            else if (ex) "Экзамен" else "Опыт ${p.needExp}",
+                            if (on) "Поток ${flow(c.density(p))}" else "",
                             13.sp,
                             if (ex) C.main else C.dim,
                             lines = 1,
@@ -922,12 +1136,21 @@ private fun ShiftTab(
             }
         }
         T(a.about, 15.sp, C.dim, mod = Modifier.padding(top = 10.dp))
+        Flow.text(a)?.let {
+            T(
+                "$it. Полосу ведёт ${a.call}, ${Freqs.of(a.id).tower}.",
+                14.sp,
+                C.dim,
+                mod = Modifier.padding(top = 4.dp),
+            )
+        }
 
         Fold(
             "Настройки смены",
             (Mates.get(c.mate)?.name?.let { "С вами $it" } ?: "Без помощника") +
                 ", ${c.minutes} мин, " +
-                listOf("упрощённые правила", "правила постепенно", "все правила")[c.mode],
+                listOf("простые правила", "учимся постепенно", "всё как в жизни")[c.mode] +
+                if (c.full) ", полный вылет" else ", короткий вылет",
             icon = Ic.tools,
         ) {
             T("Кто с вами", 15.sp, C.dim, mod = Modifier.padding(bottom = 6.dp))
@@ -978,26 +1201,40 @@ private fun ShiftTab(
                 c.minutes = mins[it]
                 saved()
             }
-            T("Правила", 15.sp, C.dim, mod = Modifier.padding(top = 14.dp, bottom = 6.dp))
-            Seg(listOf("Простые", "Постепенно", "Как в жизни"), c.mode) {
+            T("Как играть", 15.sp, C.dim, mod = Modifier.padding(top = 14.dp, bottom = 6.dp))
+            Seg(listOf("Просто", "Учиться", "Как в жизни"), c.mode) {
                 c.mode = it
                 saved()
             }
             T(
                 when (c.mode) {
                     0 -> "Только посадки, стоянки и взлёты."
-                    2 -> "Все правила сразу. Это тяжело."
+                    2 ->
+                        "Все правила сразу и настоящий поток этого аэропорта в выбранный час. Это тяжело."
                     else ->
-                        Rule.values()
-                            .filter { it.exp > c.exp }
-                            .minByOrNull { it.exp }
-                            ?.let {
-                                "Следующее правило при опыте ${it.exp}: ${it.title.lowercase()}."
-                            } ?: "Открыты все правила."
+                        "Правила и поток прибавляются от смены к смене, пока не дойдут до настоящих. " +
+                            Rule.values()
+                                .filter { it.exp > c.exp }
+                                .minByOrNull { it.exp }
+                                ?.let {
+                                    "Следующее правило при опыте ${it.exp}: ${it.title.lowercase()}."
+                                } ?: "Открыты все правила."
                 },
                 14.sp,
                 C.dim,
                 mod = Modifier.padding(top = 8.dp),
+            )
+            T("Вылет", 15.sp, C.dim, mod = Modifier.padding(top = 14.dp, bottom = 6.dp))
+            Seg(listOf("Коротко", "Как в жизни"), if (c.full) 1 else 0) {
+                c.full = it == 1
+                saved()
+            }
+            T(
+                if (c.full) "Разрешение, выталкивание с запуском, руление, исполнительный, взлёт."
+                else "Вытолкнули, доехал, взлетел.",
+                14.sp,
+                C.dim,
+                mod = Modifier.padding(top = 6.dp),
             )
         }
         Fold(
@@ -1321,7 +1558,7 @@ private fun MoreTab(store: Store, ver: Int, saved: () -> Unit, lesson: () -> Uni
         }
         Toggle(
             "Английский для иностранцев",
-            "Анатолия и Лунган отвечают на английском, как в жизни",
+            "Туркиш и Чайна Саузерн отвечают на английском, как в жизни",
             c.english,
         ) {
             c.english = !c.english
@@ -1437,22 +1674,34 @@ private fun MoreTab(store: Store, ver: Int, saved: () -> Unit, lesson: () -> Uni
                     "Плашка у торца полосы показывает, сколько секунд осталось. Без разрешения борт уйдёт на второй круг. Если садятся двое подряд, второму разрешают, когда первый прошёл торец.",
                 "Стоянка" to
                     "Коснитесь севшего борта, свободные места загорятся зелёным. Тяжёлым нужны большие места, грузовым — грузовые. Место можно выбрать заранее в очереди внизу. На пробеге экипаж не отвлекают: стоянку ему назовут, когда сойдёт с полосы.",
+                "Вылет" to
+                    "Разрешение, выталкивание с запуском, руление, предварительный старт. Оттуда — исполнительный и ждать или взлёт с ходу. Короткий порядок включается в «Настройках смены».",
+                "Отказ на разбеге" to
+                    "Время замедлится. До скорости решения — «Прекратить взлёт», после неё — «Пусть взлетает», борт вернётся без очереди.",
+                "Приоритет" to
+                    "О поломке, больном или буйном пассажире экипаж говорит сразу, в просьбе о посадке. Плашка такого борта цветная. Порядок: бедствие, срочность, больные с санитарными и спасателями, литерные, остальные. Кнопка «Вперёд соседа» пускает борт раньше того, кто перед ним.",
+                "Небо" to
+                    "Вкладка над картой. Прилетающий ждёт маршрут: короткий, средний или длинный. Каждый следующий на девять секунд дольше, вираж добавит ещё двенадцать. Улетевшему дайте набор, а у края зоны передайте его Контролю. Красная линия — на пути кто-то есть.",
+                "Перемотка" to
+                    "Журнал смены открывается из паузы и после разбора. Выберите момент и нажмите «Играть отсюда». В карьере каждая перемотка снимает десятую часть опыта, на уровне с ней не дают S.",
+                "Риск" to
+                    "Полоска вверху растёт от ошибок и медленно спадает. Дойдёт до конца — смену прервут.",
                 "Взлёт" to
                     "На полосе всегда один. Если садящемуся меньше восьми секунд, ждите. После тяжёлого борта подождите, пока на плашке не исчезнет «след».",
                 "Пересечь" to
                     "В Москве до другого терминала едут через полосу. Проверьте, что по ней никто не садится и не взлетает.",
                 "Остановить" to
                     "Выберите рулящий самолёт: его можно придержать, чтобы пропустить другого.",
-                "Небо" to
+                "Очередь" to
                     "Выберите борт на прямой, и лента команд внизу листается вбок: пропустить вперёд, ускорить, отправить кружить, увести на запасной.",
                 "Фразы" to
                     "Они составлены по правилам радиообмена, которые действуют с марта 2026 года. Время в игре сжато, и на вас сразу вышка, руление и перрон, поэтому для учёбы на диспетчера она не заменит тренажёр.",
                 "Голос" to
-                    "Нажмите «Голос» и скажите: «Заря 136, посадку разрешаю», «Северный 412, стоянка 7», «Тайга 208, разрешаю взлёт». Если такой борт один, номер можно не называть.",
+                    "Нажмите «Голос» и скажите: «Сибирь 136, посадку разрешаю», «Аэрофлот 412, стоянка 7», «ЮТэйр 208, взлёт разрешаю». Если такой борт один, номер можно не называть.",
                 "Чужие на поле" to
                     "Собаку, лося, человека, дрон или обломок никто не объявит. Увидели — коснитесь.",
-                "Съезд" to
-                    "Выберите борт на прямой, пока до касания больше семи секунд: у съездов загорятся номера. Зелёный — успеет, жёлтый — как повезёт, красный — откажется.",
+                "Рулёжки" to
+                    "Выберите борт на прямой, пока до касания больше семи секунд: у рулёжек загорятся буквы, снизу вверх от Альфы. Зелёный — успеет, жёлтый — как повезёт, красный — откажется.",
                 "Маршрут пальцем" to
                     "Коснитесь рулящего борта, потом ведите от него линию по рулёжкам. Стрелки одностороннего движения действуют и здесь.",
                 "Объёмный вид" to
@@ -1486,11 +1735,64 @@ private fun MoreTab(store: Store, ver: Int, saved: () -> Unit, lesson: () -> Uni
         }
     }
     T(
-        "Аэродромы нарисованы по схемам OpenStreetMap (© участники OpenStreetMap) и сжаты под экран. Авиакомпании и люди вымышлены. Погода «как сейчас» — данные Open-Meteo.com, позывные — The OpenSky Network. Шрифт Golos Text, значки Material Design Icons.",
+        "Аэродромы нарисованы по схемам OpenStreetMap (© участники OpenStreetMap) и сжаты под экран. Позывные настоящих авиакомпаний, раскраска и люди придуманы. Частоты служб — из сборников и базы X-Plane (GPL). Погода «как сейчас» — данные Open-Meteo.com, позывные — The OpenSky Network. Шрифт Golos Text, значки Material Design Icons.",
         14.sp,
         C.dim,
         mod = Modifier.padding(vertical = 16.dp),
     )
+    // Файл с карьерой: перенести на другой телефон или сохранить перед удалением игры.
+    val ctx = LocalContext.current
+    var word by remember { mutableStateOf("") }
+    var sure by remember { mutableStateOf<String?>(null) }
+    val out =
+        androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
+        ) { u ->
+            if (u != null)
+                word =
+                    try {
+                        ctx.contentResolver.openOutputStream(u)!!.use {
+                            it.write(c.save().toByteArray())
+                        }
+                        "Карьера сохранена в файл."
+                    } catch (e: Exception) {
+                        "Не получилось записать файл."
+                    }
+        }
+    val inp =
+        androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+        ) { u ->
+            if (u != null)
+                try {
+                    sure =
+                        ctx.contentResolver.openInputStream(u)!!.use {
+                            it.readBytes().decodeToString()
+                        }
+                } catch (e: Exception) {
+                    word = "Не получилось прочитать файл."
+                }
+        }
+    Fold("Карьера в файле", "Перенести на другой телефон или сохранить копию", icon = Ic.share) {
+        Btn("Сохранить в файл", Modifier.fillMaxWidth()) { out.launch("tower-career.txt") }
+        Btn("Загрузить из файла", Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            inp.launch(arrayOf("*/*"))
+        }
+        sure?.let { t ->
+            T(
+                "Нынешняя карьера будет заменена той, что в файле.",
+                15.sp,
+                C.warn,
+                mod = Modifier.padding(top = 10.dp),
+            )
+            Btn("Заменить", Modifier.fillMaxWidth().padding(top = 8.dp), color = C.loss) {
+                word = if (store.load(t)) "Карьера загружена." else "Это не файл карьеры Tower."
+                sure = null
+                saved()
+            }
+        }
+        if (word.isNotEmpty()) T(word, 15.sp, C.dim, mod = Modifier.padding(top = 8.dp))
+    }
     if (!ask) Btn("Начать карьеру заново", Modifier.fillMaxWidth()) { ask = true }
     else {
         T(
@@ -1512,6 +1814,56 @@ private fun MoreTab(store: Store, ver: Int, saved: () -> Unit, lesson: () -> Uni
 private val LOUD = listOf("Нет", "Тихо", "Средне", "Громко")
 
 /** Что значат цвета и значки. Открывается и во время смены. */
+/** Рабочие места: любое сочетание, хотя бы одно. */
+@Composable
+private fun Seats(now: Int, role: String, set: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (row in
+            listOf(listOf(Seat.DEL, Seat.GND, Seat.TWR), listOf(Seat.APP, Seat.DEP, null))) Row(
+            Modifier.fillMaxWidth(),
+            Arrangement.spacedBy(6.dp),
+        ) {
+            for (q in row) {
+                val on = if (q == null) now == Seat.ALL else now and q.bit != 0
+                Column(
+                    Modifier.weight(1f)
+                        .heightIn(min = 52.dp)
+                        .clip(R14)
+                        .background(if (on) C.pick else C.panel)
+                        .clickable {
+                            ru.akimov.podhod.Buzz.click()
+                            if (q == null) set(if (on) Seat.TOWER else Seat.ALL)
+                            else (now xor q.bit).let { if (it != 0) set(it) }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    Arrangement.Center,
+                ) {
+                    T(
+                        if (q == null) "Все сразу" else if (q == Seat.TWR) role else q.ru,
+                        15.sp,
+                        if (on) C.ink else C.text,
+                        bold = true,
+                        lines = 1,
+                    )
+                    T(
+                        when (q) {
+                            Seat.DEL -> "разрешения"
+                            Seat.GND -> "перрон"
+                            Seat.TWR -> "полоса"
+                            Seat.APP -> "прилёт в небе"
+                            Seat.DEP -> "вылет в небе"
+                            null -> "пять мест"
+                        },
+                        12.sp,
+                        if (on) C.ink else C.dim,
+                        lines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun Legend() {
     @Composable
@@ -1539,6 +1891,9 @@ fun Legend() {
     Tag(Color.White, C.ink, "Белая", "Есть просьба, время терпит")
     Tag(Color(0xFFFFC23D), C.ink, "Жёлтая", "Пора ответить")
     Tag(Color(0xFFE5483B), Color.White, "Красная", "Ждёт слишком долго или вот-вот сядет")
+    Tag(Color(0xFFD2601A), Color.White, "Оранжевая", "Больной, санитарный, спасатели")
+    Tag(Color(0xFF6B4BC2), Color.White, "Лиловая", "Литерный рейс")
+    Tag(Color(0xFF9A6A12), Color.White, "Горчичная", "Буйный пассажир, очередь обычная")
     T("Карточки внизу", 14.sp, C.dim, mod = Modifier.padding(top = 10.dp, bottom = 2.dp))
     Sign(Ic.land, C.arr, "Бежевая — прилетает. Полоска показывает, сколько осталось")
     Sign(Ic.take, C.dep, "Голубая — улетает. Полоска показывает, сколько ждёт")
@@ -1579,6 +1934,7 @@ private fun ReportScreen(
     news: List<String>,
     code: String?,
     watch: (Clip) -> Unit,
+    more: List<Pair<String, () -> Unit>> = emptyList(),
     close: () -> Unit,
 ) {
     val r = sim.rep
@@ -1622,6 +1978,10 @@ private fun ReportScreen(
             ) {
                 Icon(Ic.medal, 24.dp, C.ink)
                 T(record, 16.sp, C.ink, bold = true, mod = Modifier.padding(start = 10.dp))
+            }
+        if (more.isNotEmpty())
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
+                for ((n, f) in more) Btn(n, Modifier.weight(1f), h = 50.dp, size = 15.sp, click = f)
             }
         if (pay != null)
             Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
@@ -1670,7 +2030,14 @@ private fun ReportScreen(
             if (sim.has(Rule.MOOD))
                 Line("Настроение пассажиров", r.mood.coerceIn(0, 100), r.mood < 60)
             if (r.diverted > 0) Line("Ушли на запасной", r.diverted, true)
+            if (sim.u.due > 0)
+                Line(
+                    "На стоянке по расписанию, из ${sim.u.due}",
+                    sim.u.inTime,
+                    sim.u.inTime * 2 < sim.u.due,
+                )
             if (r.late >= 5) Line("Борты ждали сверх нормы, с", r.late.toInt())
+            if (r.rewinds > 0) Line("Перемоток", r.rewinds)
             if (r.danger + r.serious + r.wake + r.missed + r.tail == 0)
                 T("Ни одного нарушения.", 16.sp, C.good, mod = Modifier.padding(top = 6.dp))
         }
@@ -1716,7 +2083,7 @@ private fun ReportScreen(
         }
         if (sim.film.size > 20)
             Btn(
-                "Журнал смены по минутам",
+                "Журнал: пересмотреть и переиграть",
                 Modifier.fillMaxWidth().padding(top = 8.dp),
                 icon = Ic.log,
             ) {

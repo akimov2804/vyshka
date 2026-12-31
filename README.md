@@ -1,4 +1,4 @@
-# Vyshka (The Tower)
+# Tower
 
 [На русском](README.ru.md)
 
@@ -8,7 +8,11 @@ An airport controller simulator for Android. You see the airfield, not a radar s
 
 ![Pulkovo by day and in autumn, Sheremetyevo in winter, Vnukovo at night](docs/airports.jpg)
 
-Twelve Russian airports, day and night, four seasons. Wake turbulence and runway separation, crosswind, de-icing, slots, helicopters, vehicles on the runway, emergencies. Rules open one by one, so the first shift is simple. Radio phraseology follows the Russian regulations. The game is in Russian, the browser version also has English buttons.
+Thirteen Russian airports, day and night, four seasons. Wake turbulence and runway separation, crosswind, de-icing, slots, helicopters, vehicles on the runway, emergencies. Rules open one by one, so the first shift is simple.
+
+Take the whole airport or only some of the positions: clearance delivery, ground, tower, approach. On approach you choose how long a route each aircraft flies before landing. Every airport has five levels graded from S to D, and a finished shift can be rewound to any moment and played again from there.
+
+Radio phraseology follows the Russian regulations. The game is in Russian, the browser version also has English buttons.
 
 Kotlin and Jetpack Compose. The 3D is plain OpenGL ES 3, without a game engine.
 
@@ -39,7 +43,7 @@ The browser version needs the Kotlin 2.0 compiler. The result is in `web/dist`:
 KOTLIN_HOME=~/kotlinc web/build.sh
 ```
 
-It has no career, sound or voice control, and the lesson and radio are in Russian.
+It has no career, levels, approach control, sound or voice control, and the lesson and radio are in Russian.
 
 ## Voices
 
@@ -51,4 +55,4 @@ The recorded radio voices are not in this repository: the license of one synthet
 - Airport layouts and buildings (`assets/*.geo` and the maps drawn from them) are based on OpenStreetMap, © OpenStreetMap contributors, available under the [ODbL](https://opendatacommons.org/licenses/odbl/). They are simplified and must not be used for real navigation.
 - Fonts: Golos Text and Roboto Condensed, SIL OFL 1.1. Icons: Material Design Icons, Apache 2.0.
 - The "as it is now" button takes the weather from open-meteo.com and callsigns from opensky-network.org.
-- Airlines are fictional.
+- Callsigns are those of real airlines, the liveries are invented. The game is not affiliated with any airline or airport.

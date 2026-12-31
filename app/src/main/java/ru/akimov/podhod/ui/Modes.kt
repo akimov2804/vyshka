@@ -69,6 +69,7 @@ fun ModesTab(
     ver: Int,
     saved: () -> Unit,
     free: (Plan, Long) -> Unit,
+    level: (Level) -> Unit,
     start: (Run) -> Unit,
     post: (Post5) -> Unit,
     build: () -> Unit,
@@ -133,6 +134,7 @@ fun ModesTab(
             }
         }
     }
+    LevelsPart(c, level)
     if (open(3)) CasesPart(c, start)
     if (open(4))
         Fold(
@@ -1073,3 +1075,96 @@ private fun CasesPart(c: Career, start: (Run) -> Unit) =
             }
         }
     }
+
+/** Уровни: по пять на аэропорт, оценка от S до D. */
+@Composable
+private fun LevelsPart(c: Career, go: (Level) -> Unit) {
+    val ports = Levels.ports
+    var at by remember {
+        mutableStateOf(
+            ports.firstOrNull { p -> Levels.of(p).any { (c.stars[it.id] ?: 0) < 2 } }?.id ?: "oms"
+        )
+    }
+    val all = ports.flatMap { Levels.of(it) }
+    val done = all.count { (c.stars[it.id] ?: 0) >= 2 }
+    val top = all.count { c.stars[it.id] == 5 }
+    Fold(
+        "Уровни",
+        "По пять на аэропорт, оценки от S до D. Пройдено $done из ${all.size}" +
+            if (top > 0) ", на S: $top" else "",
+        icon = Ic.medal,
+    ) {
+        for (row in ports.chunked(3)) Row(
+            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (p in row) {
+                val n = Levels.of(p).count { (c.stars[it.id] ?: 0) >= 2 }
+                Btn(
+                    p.name,
+                    Modifier.weight(1f),
+                    h = 40.dp,
+                    size = 12.sp,
+                    color = if (p.id == at) C.pick else if (n == 5) C.good else null,
+                ) {
+                    at = p.id
+                }
+            }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+        for (l in Levels.of(ports.first { it.id == at })) {
+            val on = Levels.open(c, l)
+            val g = c.stars[l.id] ?: 0
+            Row(
+                Modifier.fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(C.raised)
+                    .clickable(enabled = on) {
+                        ru.akimov.podhod.Buzz.click()
+                        go(l)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    T("${l.n}. ${l.name}", 16.sp, if (on) C.text else C.dim, bold = true)
+                    T(
+                        if (on)
+                            l.about +
+                                " ${(l.length / 60).toInt()} мин ${if (l.length % 60 > 0) "${(l.length % 60).toInt()} с" else ""}"
+                                    .trimEnd()
+                        else "Откроется с оценкой C на предыдущем",
+                        13.sp,
+                        C.dim,
+                    )
+                }
+                if (!on) Icon(Ic.lock, 22.dp, C.dim)
+                else
+                    Box(
+                        Modifier.padding(start = 10.dp)
+                            .size(38.dp)
+                            .background(
+                                when (g) {
+                                    5 -> C.main
+                                    4 -> C.good
+                                    3 -> C.dep
+                                    2 -> C.arr
+                                    1 -> C.loss
+                                    else -> C.ground
+                                },
+                                RoundedCornerShape(10.dp),
+                            ),
+                        Alignment.Center,
+                    ) {
+                        T(
+                            if (g == 0) "–" else "${Levels.LETTERS[g]}",
+                            19.sp,
+                            if (g == 0) C.dim else C.ink,
+                            bold = true,
+                        )
+                    }
+            }
+        }
+    }
+}

@@ -19,6 +19,26 @@ class Store(private val ctx: Context) {
 
     fun reset() {
         career = Career()
+        shift = null
         save()
+    }
+
+    /**
+     * Недоигранная смена: начало и команды. Пишется каждые две секунды, стирается, когда смену
+     * сдали.
+     */
+    var shift: String? = prefs.getString("shift", null)
+        set(v) {
+            field = v
+            prefs.edit().putString("shift", v).apply()
+        }
+
+    /** Карьера из файла. false — это не наш файл. */
+    fun load(text: String): Boolean {
+        if (!text.startsWith("v=2") || "\nexp=" !in text) return false
+        career = Career.load(text)
+        shift = null
+        save()
+        return true
     }
 }

@@ -423,6 +423,9 @@ object Models {
             "vlg" to intArrayOf(0xf7f7f4, 0x1b8a8f, 0xf2b632),
             "zar" to intArrayOf(0xfbf5ee, 0xe2562b, 0xf3a33a),
             "mrd" to intArrayOf(0xeef0f4, 0x2b2f6b, 0xc9a24a),
+            "yml" to intArrayOf(0xf6f5fa, 0x5b3fa0, 0x3fb6c9),
+            "azm" to intArrayOf(0xf4f8fb, 0x1586c4, 0xf08a24),
+            "aul" to intArrayOf(0xfbf4f6, 0xc2255c, 0xf0a3b8),
             "tga" to intArrayOf(0xf2f6ef, 0x2f7a43, 0xa7cf5a),
             "ynt" to intArrayOf(0xfdf6e3, 0xd99a1c, 0x7d4a12),
             "kur" to intArrayOf(0xe9ebee, 0x59636f, 0xe8622a),
@@ -1868,7 +1871,7 @@ void main(){
   if(bl<.4){c*=1.-.10*g;c*=1.+g*((a-.5)*.20+(b-.5)*.26*near)+(1.-g)*((ns(vP.xz*.22)-.5)*.07+((a-.5)*.05+(b-.5)*.07)*near);}
   if(uSeason==1.)c=mix(c,vec3(.54,.48,.29)*(.42+L*1.1),g*(.86-.5*ff));
   if(uSeason==2.){c=mix(c,vec3(.53,.49,.32)*(.55+L),g*(1.-.4*ff));float s=smoothstep(.56,.66,ns(vP.xz*.055)*.6+ns(vP.xz*.17)*.4);c=mix(c,vec3(.93,.95,.97),s*g*.9);if(bl>.4){vec2 ip=vP.xz+vec2(uT*.2,0.);float i=smoothstep(.53,.57,ns(ip*.11)*.6+ns(ip*.37+9.)*.4);c=mix(c,vec3(.92,.95,.97),i*.85);bl*=1.-i;}}
-  if(uSnow>0.){c=mix(c,vec3(.90,.93,.97)*(.82+.22*ns(vP.xz*.03)+.06*(a-.5)),g*min(1.,uSnow*3.));c=mix(c,vec3(.9,.93,.96),(1.-g)*uSnow*.6*smoothstep(.35,.75,ns(vP.xz*.06)*.7+a*.3));if(bl>.4){c=mix(vec3(.80,.87,.92),vec3(.93,.95,.98),smoothstep(.4,.6,ns(vP.xz*.03)));bl=.15;}}
+  if(uSnow>0.){float ty=min(c.r,c.g)-c.b;g=max(g,smoothstep(.05,.11,ty)*(1.-smoothstep(.30,.42,ty)));c=mix(c,vec3(.90,.93,.97)*(.82+.22*ns(vP.xz*.03)+.06*(a-.5)),g*min(1.,uSnow*3.));c=mix(c,vec3(.9,.93,.96),(1.-g)*uSnow*.6*smoothstep(.35,.75,ns(vP.xz*.06)*.7+a*.3));if(bl>.4){c=mix(vec3(.80,.87,.92),vec3(.93,.95,.98),smoothstep(.4,.6,ns(vP.xz*.03)));bl=.15;}}
   if(bl>.4){water=1.;float h=.25;vec2 p=vP.xz;vec2 w1=vec2(uT*.7,uT*.35);float s0=ns(p*.22+w1*.4)+.5*ns(p*.7-w1);float sx=ns((p+vec2(h,0.))*.22+w1*.4)+.5*ns((p+vec2(h,0.))*.7-w1);float sz=ns((p+vec2(0.,h))*.22+w1*.4)+.5*ns((p+vec2(0.,h))*.7-w1);
    float wv=.55*(1.-.85*smoothstep(80.,700.,d));rn=normalize(vec3((s0-sx)*wv,1.,(s0-sz)*wv));c=mix(vec3(.10,.27,.33),vec3(.19,.40,.42),ns(p*.02)*.55);refl=.06+.75*pow(1.-max(dot(rn,V),0.),4.);gloss=220.;spec=1.6;}
   else{float wet=uWet*(1.-g);if(wet>0.){float pu=smoothstep(.45,.7,ns(vP.xz*.045));c*=1.-.34*wet;refl=wet*mix(.10,.9,pu)*(.10+.9*pow(1.-max(V.y,0.),3.));rn=normalize(n+vec3(b-.5,0.,a-.5)*.03);}}

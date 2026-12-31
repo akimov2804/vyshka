@@ -16,6 +16,7 @@ object Net {
             "oms" to (54.97 to 73.31),
             "kzn" to (55.61 to 49.28),
             "sev" to (71.70 to 128.90),
+            "nsk" to (69.31 to 87.33),
             "led" to (59.80 to 30.26),
             "svx" to (56.74 to 60.80),
             "aer" to (43.45 to 39.96),
@@ -54,7 +55,7 @@ object Net {
         )
     }
 
-    private val zone = mapOf("oms" to 6, "sev" to 9, "svx" to 5, "vvo" to 10)
+    private val zone = mapOf("oms" to 6, "sev" to 9, "nsk" to 7, "svx" to 5, "vvo" to 10)
 
     /** Насколько плотно летают в этот час: ночью редко, утром и вечером густо. */
     fun flow(id: String, max: Int): Int {

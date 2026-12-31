@@ -35,6 +35,9 @@ object Coach {
                 s.lead(a)?.let {
                     "Перед ${a.code} садится ${it.code}. Разрешение второму дают, когда первый прошёл торец полосы."
                 }
+                    ?: s.u.shut(a)?.let {
+                        "${it.replaceFirstChar { c -> c.uppercase() }}. Посадку ${a.code} сейчас не разрешить."
+                    }
             Ask.CROSS ->
                 if (s.busy(a.rw, a)) "Полоса занята, ${a.code} пока не пересечёт."
                 else
@@ -70,7 +73,12 @@ object Coach {
             }
 
     fun tip(s: Sim): Tip? {
-        if (s.dialog != null || s.over) return null
+        if (
+            s.dialog != null ||
+                s.over ||
+                !s.u.runway && s.planes.none { it.ask != Ask.NONE && s.u.mine(it) }
+        )
+            return null
         // Полоса стоит из-за борта на съезде: пока его не убрать, остальное бесполезно.
         s.planes
             .firstNotNullOfOrNull { on -> plug(s, on)?.let { on to it } }
@@ -106,9 +114,57 @@ object Coach {
                             )
                     }
             }
+        s.u.fail?.let { f ->
+            if (s.u.slow)
+                return Tip(
+                    if (s.u.run(f.a) < s.u.v1(f.a))
+                        "Скорость ещё мала: остановиться ${f.a.code} успеет."
+                    else
+                        "Скорость решения пройдена: ${f.a.code} уже не остановить, пусть взлетает.",
+                    f.a.id,
+                    true,
+                )
+        }
+        if (s.windTurned && !s.windDone && s.u.runway)
+            return Tip(
+                "Ветер стал попутным для полосы ${s.rwLand.id}. Смените её на ${s.newRunway}: те, кто уже близко, уйдут на второй круг.",
+                null,
+                true,
+            )
+        s.planes
+            .filter { it.ask == Ask.AIRWAY && s.u.mine(it) }
+            .minByOrNull { it.eta }
+            ?.let { a ->
+                val b = s.k.best(a)
+                if (s.planes.none { it.st == St.FINAL && !it.cleared && !it.app && it.eta < 9 })
+                    return Tip(
+                        "${a.code} вошёл в зону. ${if (s.k.gap(a, b) < 0) "Места в очереди нет: дайте длинный заход, потом вираж." else if (b == 0) "Впереди свободно, хватит короткого захода." else "Короткий приведёт его вплотную к соседу. Дайте ${Zone.LEGS[b]}."}",
+                        a.id,
+                        a.eta < s.k.long(a.door, 0, a.rwy) + 3,
+                    )
+            }
+        s.k.outs
+            .firstOrNull { it.asks }
+            ?.let { o ->
+                if (s.time - o.askAt > 3 && s.planes.none { it.ask != Ask.NONE && s.u.mine(it) })
+                    return Tip(
+                        s.k.cross(o)?.let {
+                            "${o.code} просит набор, но на пути ${it.code}. Подождите, пока разойдутся."
+                        }
+                            ?: if (o.st == 0) "${o.code} взлетел. Дайте ему набор высоты."
+                            else "${o.code} у границы зоны. Передайте его Контролю.",
+                        null,
+                    )
+            }
         val near =
             s.planes
-                .filter { it.st == St.FINAL && !it.cleared && !it.mute && it.ask == Ask.LAND }
+                .filter {
+                    it.st == St.FINAL &&
+                        !it.cleared &&
+                        !it.mute &&
+                        it.ask == Ask.LAND &&
+                        s.u.mine(it)
+                }
                 .minByOrNull { it.eta }
         // Скоро сядет в чужом следе: пока далеко, интервал ещё можно поправить.
         s.planes
@@ -159,6 +215,7 @@ object Coach {
                     s.y.works?.group == near.rwy.group &&
                         s.time + near.eta > s.y.worksFrom &&
                         s.time + near.eta < s.y.worksTo
+            val no = s.u.shut(near)
             return if (shut)
                 Tip(
                     "Полоса закрыта. ${near.code} сесть не сможет: отправьте его на второй круг или на запасной.",
@@ -168,6 +225,12 @@ object Coach {
             else if (on == null && s.busy(near.rw, near))
                 Tip(
                     "На полосе машина. ${near.code} подождёт с посадкой, пока она уедет.",
+                    near.id,
+                    near.eta < 7,
+                )
+            else if (no != null)
+                Tip(
+                    "${no.replaceFirstChar { it.uppercase() }}. Скажите ${near.code} «Продолжайте заход», а не успеет освободиться — второй круг.",
                     near.id,
                     near.eta < 7,
                 )
@@ -194,7 +257,7 @@ object Coach {
                 )
         }
         s.cars
-            .firstOrNull { !it.on }
+            .firstOrNull { !it.on && s.u.runway }
             ?.let { c ->
                 val quiet =
                     s.planes.none {
@@ -207,7 +270,10 @@ object Coach {
                         s.time - c.askAt > 28,
                     )
             }
-        val wait = s.planes.filter { it.ask != Ask.NONE && it.st != St.FINAL }.sortedBy { it.askAt }
+        val wait =
+            s.planes
+                .filter { it.ask != Ask.NONE && it.st != St.FINAL && s.u.mine(it) }
+                .sortedBy { it.askAt }
         val ready = wait.firstOrNull { block(s, it) == null }
         if (ready != null) {
             val c = ready.code
@@ -220,6 +286,12 @@ object Coach {
                     Ask.CROSS -> "$c ждёт у полосы. Она свободна, пусть пересекает."
                     Ask.ICE -> "На $c лёд. Отправьте машину облива, без неё взлетать нельзя."
                     Ask.START -> "$c просит запуск двигателей. Сзади никого, разрешайте."
+                    Ask.CLEAR ->
+                        "$c просит разрешение на вылет. Назовите ему полосу и код ответчика."
+                    Ask.PASS ->
+                        if (ready.st == St.TAXI_OUT)
+                            "$c у предварительного старта. Передайте его тому, кто ведёт полосу."
+                        else "$c сошёл с полосы. Передайте его Рулению."
                     Ask.TAXI -> "$c просит руление. Назовите ему путь до полосы."
                     Ask.BYE -> "$c улетел. Передайте его Подходу."
                     Ask.STUCK -> "$c не может разъехаться со встречным. Нажмите «Растащить»."

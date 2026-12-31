@@ -227,7 +227,7 @@ class Approach(
     fun tower(a: Fly) {
         if (a.onPath && !a.told) {
             a.told = true
-            say("Вы: ${a.call}, работайте с Вышкой, 118,1, до свидания.")
+            say("Вы: ${a.call}, работайте со Стартом, 119,0, до свидания.")
         }
     }
 
@@ -292,7 +292,7 @@ class Approach(
                     a.toAlt = 900.0
                     a.toHdg = land
                     a.toSpd = 330.0
-                    say("${a.call}: Вышка нас не ждёт, ухожу на второй круг.")
+                    say("${a.call}: Старт нас не ждёт, ухожу на второй круг.")
                     notes += "${a.call} не передан Вышке и ушёл на второй круг."
                     alert++
                 } else {

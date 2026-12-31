@@ -145,6 +145,8 @@ class Audio(private val ctx: Context) {
         val keep: Boolean,
         val radio: Boolean,
         val pan: Float = 0f,
+        val from: String = "",
+        val mine: Boolean = false,
     )
 
     private val queue = LinkedBlockingDeque<Job>()
@@ -156,8 +158,9 @@ class Audio(private val ctx: Context) {
         thread(isDaemon = true) {
             while (alive) try {
                 val j = queue.poll(500, TimeUnit.MILLISECONDS) ?: continue
-                if (System.currentTimeMillis() - j.at > (if (j.keep) 20000 else 9000)) continue
+                if (System.currentTimeMillis() - j.at > (if (j.keep) 20000 else 3500)) continue
                 speak(j)
+                /* Короткая тишина, чтобы две фразы не слились в одну. */ Thread.sleep(140)
             } catch (e: Exception) {}
         }
 
@@ -174,7 +177,14 @@ class Audio(private val ctx: Context) {
         }
 
     /** Реплика из эфира. from — позывной: у каждого борта свой голос. */
-    fun line(who: Who, from: String, text0: String, keep: Boolean = false) {
+    fun line(
+        who: Who,
+        from: String,
+        text0: String,
+        keep: Boolean = false,
+        now: Boolean = false,
+        minor: Boolean = false,
+    ) {
         if (voxLevel == 0 || deaf || who == Who.ATC && me == 0) return
         var text = text0
         own?.let { if (it.isNotBlank()) text = text.replace(it, "Борт") }
@@ -190,12 +200,24 @@ class Audio(private val ctx: Context) {
                 else -> "irina" to if (male) 1.05f else 0.94f
             }
         // Служебные сообщения не перебивают экипажи, лишнее в забитом эфире пропускаем.
-        if (
-            !keep && (who == Who.INFO || who == Who.ALERT) && queue.size > 0 ||
-                queue.size > 3 && !keep
-        )
-            return
-        if (keep) queue.removeAll { !it.keep }
+        if (!keep && (who == Who.INFO || who == Who.ALERT) && queue.size > 0) return
+        // Голос не должен отставать от того, что видно на поле: ждать могут не больше двух реплик,
+        // старые уступают новым.
+        // Борту уже ответили: его просьбу в очереди не дочитываем.
+        if (who == Who.ATC) queue.removeAll { !it.keep && it.from.isNotEmpty() && it.from in text }
+        // Ответ с ошибкой звучит первым: его ещё надо успеть поправить.
+        // В плотном эфире первыми уступают ваши же команды и верные ответы: просьбы экипажей
+        // важнее.
+        if ((minor || who == Who.ATC) && !keep && queue.size > 0) return
+        if (keep || now) queue.removeAll { !it.keep }
+        else
+            while (queue.size > 1) {
+                val old =
+                    queue.firstOrNull { !it.keep && it.mine }
+                        ?: queue.firstOrNull { !it.keep }
+                        ?: break
+                if (!queue.remove(old)) break
+            }
         queue.add(
             Job(
                 v,
@@ -206,6 +228,8 @@ class Audio(private val ctx: Context) {
                 who != Who.INFO && who != Who.ALERT,
                 if (!stereo) 0f
                 else if (who == Who.PILOT) -0.6f else if (who == Who.INFO) 0.6f else 0f,
+                if (who == Who.PILOT) from else "",
+                minor || who == Who.ATC,
             )
         )
     }
@@ -240,7 +264,9 @@ class Audio(private val ctx: Context) {
         }
         for (k in 0 until 80) out[out.size - 1 - k] = (out[out.size - 1 - k] * k / 80).toShort()
         if (deaf || voxLevel == 0) return
-        val rate = (8000 * j.pitch * if (fast) 1.22f else 1.06f).toInt()
+        // Скорость всегда обычная, иначе слов не разобрать. Успеваем за счёт того, что лишнее не
+        // читаем.
+        val rate = (8000 * j.pitch * if (fast) 1.1f else 1f).toInt()
         val t =
             AudioTrack(
                 AudioManager.STREAM_MUSIC,
@@ -262,8 +288,13 @@ class Audio(private val ctx: Context) {
             }
             track = t
             t.play()
-            val end = System.currentTimeMillis() + out.size * 1000L / rate + 60
-            while (System.currentTimeMillis() < end && !deaf && track === t) Thread.sleep(25)
+            val end = System.currentTimeMillis() + out.size * 1000L / rate + 400
+            while (
+                System.currentTimeMillis() < end &&
+                    t.playbackHeadPosition < out.size - 40 &&
+                    !deaf &&
+                    track === t
+            ) Thread.sleep(20)
         } finally {
             if (track === t) track = null
             try {
