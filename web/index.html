@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Вышка / Vyshka</title>
+<meta name="description" content="Airport controller simulator: you see the airfield, not a radar screen">
+<style>
+@font-face { font-family: "Roboto Condensed"; font-weight: 700; src: url(fonts/rc_bold.ttf) }
+@font-face { font-family: Golos; font-weight: 400; src: url(fonts/golos_regular.ttf) }
+@font-face { font-family: Golos; font-weight: 700; src: url(fonts/golos_semi.ttf) }
+:root { --ground:#0e161d; --panel:#18232ce8; --raised:#253542; --line:#3a4d5b; --text:#eef3f6; --dim:#9daeba; --main:#ffce45; --ink:#17212a; --warn:#ffa24a; --good:#7fd6a2; --loss:#ff6b5e }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ground); color: var(--text); font: 16px/1.35 Golos, system-ui, sans-serif; -webkit-user-select: none; user-select: none }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none }
+button { font: inherit; font-weight: 700; color: var(--text); background: var(--raised); border: 0; border-radius: 12px; padding: 11px 16px; min-height: 44px; cursor: pointer }
+button:hover { filter: brightness(1.15) }
+button:focus-visible { outline: 2px solid var(--main); outline-offset: 2px }
+button.on { background: var(--text); color: var(--ink) }
+.main { background: var(--main); color: var(--ink) } .warn { background: var(--warn); color: var(--ink) }
+.good { background: var(--good); color: var(--ink) } .loss { background: var(--loss); color: var(--ink) }
+.way1 { background: #fff; color: var(--ink) } .way2 { background: #6fd3ff; color: var(--ink) } .way3 { background: #ffc247; color: var(--ink) }
+.panel { position: fixed; background: var(--panel); border-radius: 18px; padding: 14px }
+.row { display: flex; flex-wrap: wrap; gap: 6px }
+#menu { left: max(24px, env(safe-area-inset-left)); top: 50%; transform: translateY(-50%); width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 24px }
+#menu h1 { font: 700 46px/1 "Roboto Condensed", sans-serif; margin: 0 0 8px } #menu p { color: var(--dim); margin: 0 0 18px }
+#menu h2 { font-size: 14px; color: var(--dim); font-weight: 400; margin: 16px 0 6px }
+#menu .pick button { padding: 6px 11px; min-height: 36px; font-size: 14px; font-weight: 400 }
+#start { display: grid; grid-template-columns: 1fr 1fr; gap: 8px } #play { grid-column: 1 / -1; font-size: 19px; min-height: 54px }
+#osm { font-size: 13px; margin: 14px 0 0 !important }
+#more { margin-top: 6px; display: flex; justify-content: space-between; align-items: center; font-size: 14px } a { color: var(--main) }
+#lang { min-height: 36px; padding: 6px 12px; font-size: 14px }
+#bar { left: 12px; right: 12px; top: max(12px, env(safe-area-inset-top)); display: flex; align-items: center; gap: 6px 14px; padding: 8px 10px 8px 16px; flex-wrap: wrap }
+#name { font-weight: 700 } #score { color: var(--dim); white-space: pre; font-variant-numeric: tabular-nums } #bar .row { margin-left: auto }
+#bar button { padding: 6px 12px; min-height: 40px; font-size: 14px }
+#bottom { position: fixed; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; pointer-events: none }
+#bottom > * { position: static; pointer-events: auto; max-width: min(760px, 100%) }
+#log { pointer-events: none; white-space: pre-line; font-size: 14px; padding: 9px 14px } #log:empty { display: none }
+#who { font-size: 14px; margin-bottom: 8px } #who:empty { display: none }
+.card { background: #18232c; box-shadow: 0 10px 40px #0008; z-index: 1; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 22px }
+.card h2 { margin: 0 0 10px } .card p { margin: 0 0 16px; white-space: pre-line } .card button { width: 100%; margin-top: 8px; text-align: left; font-weight: 400 } .card .main { font-weight: 700; text-align: center }
+#tip p { margin: 0 } #tipNext { margin-top: 12px }
+#wait { left: 50%; bottom: 24px; transform: translateX(-50%) }
+body.cabin #log, body.tower #log { position: fixed; left: 12px; top: 80px }
+body.lesson #log { display: none }
+body.menu #bar, body.menu #bottom { display: none !important } body:not(.menu) #menu { display: none }
+@media (max-width: 640px) { #menu { left: 16px; top: auto; bottom: 16px; transform: none; padding: 18px; max-height: 72dvh } #menu h1 { font-size: 36px } #bar .row { margin-left: 0; flex-wrap: nowrap; overflow-x: auto } body.cabin #log, body.tower #log { top: 118px !important } #buttons { flex-wrap: nowrap; overflow-x: auto } #buttons button { white-space: nowrap } #bottom > * { max-width: 100% } }
+@media (max-height: 480px) { #log { display: none } #menu { font-size: 14px; padding: 14px 18px } }
+</style>
+</head>
+<body class="menu">
+<canvas id="gl"></canvas>
+<canvas id="top"></canvas>
+
+<main id="menu" class="panel">
+  <h1 data-en="Vyshka">Вышка</h1>
+  <p data-en="You are the airport controller. You see the airfield, not a radar screen: land, park and send off every aircraft.">Ты авиадиспетчер. Перед тобой не радар, а сам аэродром: сажай, ставь на стоянку и выпускай самолёты.</p>
+  <div id="start">
+    <button id="play" class="main" data-en="Start a shift">Начать смену</button>
+    <button id="learn" data-en="Lesson (Russian)">Обучение</button>
+    <button id="watch" data-en="Just watch">Просто смотреть</button>
+  </div>
+  <h2 data-en="Airport">Аэропорт</h2>
+  <div id="airports" class="row pick"></div>
+  <h2 data-en="Time of day">Время суток</h2>
+  <div class="row pick">
+    <button data-light="DAY" data-en="Day">День</button><button data-light="DUSK" data-en="Sunset">Закат</button><button data-light="NIGHT" data-en="Night">Ночь</button><button data-light="DAWN" data-en="Dawn">Рассвет</button>
+  </div>
+  <h2 data-en="Season">Время года</h2>
+  <div class="row pick">
+    <button data-season="0" data-en="Summer">Лето</button><button data-season="1" data-en="Autumn">Осень</button><button data-season="3" data-en="Winter">Зима</button><button data-season="2" data-en="Spring">Весна</button>
+  </div>
+  <p id="osm">© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></p>
+  <div id="more"><a href="https://github.com/akimov2804/vyshka" data-en="Code and the Android app">Код и приложение для Android</a><button id="lang" data-en="Русский">English</button></div>
+</main>
+
+<div id="bar" class="panel">
+  <span id="name"></span><span id="score"></span>
+  <div class="row">
+    <button id="viewAROUND" data-en="Airfield">Поле</button><button id="viewFOLLOW" data-en="Follow">Следом</button><button id="viewTOWER" data-en="Tower">С вышки</button><button id="viewCABIN" data-en="Cockpit">Из кабины</button>
+    <button id="pause" data-en="Pause">Пауза</button><button id="fast">×3</button><button id="home" data-en="Menu">Меню</button>
+  </div>
+</div>
+
+<div id="bottom">
+  <div id="tip" class="panel" hidden><p id="tipText"></p><button id="tipNext" class="main" data-en="Next">Дальше</button></div>
+  <div id="orders" class="panel" hidden><div id="who"></div><div id="buttons" class="row"></div></div>
+  <div id="log" class="panel"></div>
+</div>
+
+<div id="talk" class="panel card" hidden><h2 id="talkFrom"></h2><p id="talkText"></p><div id="talkButtons"></div></div>
+<div id="end" class="panel card" hidden><h2 id="endTitle"></h2><p id="endText"></p><button id="again" class="main" data-en="Another shift">Ещё смену</button><button id="menu2" onclick="document.getElementById('home').click()" data-en="Menu">Меню</button></div>
+<div id="wait" class="panel"><span id="waitText" data-en="Loading…">Загрузка…</span></div>
+<script src="vyshka.js"></script>
+</body>
+</html>

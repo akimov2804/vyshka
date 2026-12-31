@@ -17,10 +17,22 @@ android {
         versionCode = 15
         versionName = "7.5"
     }
+    signingConfigs {
+        // The key comes from environment variables in GitHub Actions, otherwise the debug one is used
+        create("release") {
+            System.getenv("VYSHKA_KEYSTORE")?.let {
+                storeFile = file(it)
+                storePassword = System.getenv("VYSHKA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("VYSHKA_KEY_ALIAS")
+                keyPassword = System.getenv("VYSHKA_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            val own = signingConfigs.getByName("release")
+            signingConfig = if (own.storeFile != null) own else signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -30,6 +42,7 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    lint { checkReleaseBuilds = false }
     buildFeatures {
         compose = true
     }

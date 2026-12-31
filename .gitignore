@@ -9,3 +9,4 @@ keystore.properties
 # recorded voices are not published, see README
 app/src/main/assets/voice/
 app/src/main/assets/say/
+web/dist/

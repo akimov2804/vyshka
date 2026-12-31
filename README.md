@@ -4,9 +4,11 @@
 
 An airport controller simulator for Android. You see the airfield, not a radar screen: aircraft land, taxi, get pushed back and take off, and you clear every one of them by touch or by voice.
 
+**[Play in the browser](https://akimov2804.github.io/vyshka/)** or **[download the APK](https://akimov2804.github.io/)**.
+
 ![Pulkovo by day and in autumn, Sheremetyevo in winter, Vnukovo at night](docs/airports.jpg)
 
-Twelve Russian airports, day and night, four seasons. Wake turbulence and runway separation, crosswind, de-icing, slots, helicopters, vehicles on the runway, emergencies. Rules open one by one, so the first shift is simple. Radio phraseology follows the Russian regulations. The game is in Russian.
+Twelve Russian airports, day and night, four seasons. Wake turbulence and runway separation, crosswind, de-icing, slots, helicopters, vehicles on the runway, emergencies. Rules open one by one, so the first shift is simple. Radio phraseology follows the Russian regulations. The game is in Russian, the browser version also has English buttons.
 
 Kotlin and Jetpack Compose. The 3D is plain OpenGL ES 3, without a game engine.
 
@@ -15,6 +17,7 @@ Kotlin and Jetpack Compose. The 3D is plain OpenGL ES 3, without a game engine.
 - `engine/`: airfields, movement, clearances, radio, career. `Sim.kt` is the core, `Field.kt` the airports.
 - `view/`: aircraft and buildings as geometry, camera, shaders, the frame.
 - `ui/`: screens in Compose and the OpenGL surface.
+- `web/`: the browser version. The same `engine` and `view` compiled to JavaScript, the same shaders in WebGL 2, and a small interface of its own.
 
 `engine` and `view` know nothing about Android. That makes it possible to test the game by playing it: the autopilot works whole shifts at every airport and runway layout, and the test fails if two aircraft ever get too close, one gets lost or a shift does not end. Hundreds of shifts take a few seconds.
 
@@ -28,7 +31,15 @@ Open the folder in Android Studio, or with JDK 17 and Android SDK 35:
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-GitHub Actions builds the APK too, see the artifacts of the latest run.
+GitHub Actions publishes a signed APK in Releases when `versionName` changes.
+
+The browser version needs the Kotlin 2.0 compiler. The result is in `web/dist`:
+
+```bash
+KOTLIN_HOME=~/kotlinc web/build.sh
+```
+
+It has no career, sound or voice control, and the lesson and radio are in Russian.
 
 ## Voices
 

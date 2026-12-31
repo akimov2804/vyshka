@@ -124,7 +124,7 @@ class Delivery(val length: Double, seed: Long, val airport: Airport = World.airp
             val t = c[i]
             c[i] = c[i + 1]
             c[i + 1] = t
-            return String(c)
+            return c.concatToString()
         }
         val near =
             generateSequence { swap(a.squawk) }.take(8).toList() +
